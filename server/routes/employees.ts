@@ -1,0 +1,421 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { asyncHandler, ApiError, mapDatabaseError } from '../lib/errors.ts';
+import { createId } from '../lib/ids.ts';
+import { createAdminSupabaseClient } from '../lib/supabase.ts';
+import { getServerEnv } from '../lib/env.ts';
+import { requireRole, requireSupabaseUser, requireWorkspaceMember } from '../middleware/auth.ts';
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+const router = Router();
+
+async function assertBelongsToCompany(
+  supabase: SupabaseClient,
+  table: 'departments' | 'designations' | 'locations' | 'shifts' | 'employees',
+  id: string | null | undefined,
+  companyId: string,
+  label: string
+): Promise<void> {
+  if (!id) return;
+  const { data } = await supabase
+    .from(table)
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('id', id)
+    .maybeSingle();
+  if (!data) {
+    throw new ApiError(400, `Selected ${label} does not belong to this workspace.`, 'INVALID_REFERENCE');
+  }
+}
+
+const createEmployeeSchema = z.object({
+  employee_code: z.string().trim().min(1).max(32),
+  full_name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email(),
+  phone: z.string().trim().max(30).optional().default(''),
+  role: z.enum(['owner', 'hr_admin', 'employee']).default('employee'),
+  department_id: z.string().trim().nullable().optional().default(null),
+  designation_id: z.string().trim().nullable().optional().default(null),
+  location_id: z.string().trim().nullable().optional().default(null),
+  shift_id: z.string().trim().nullable().optional().default(null),
+  manager_id: z.string().trim().nullable().optional().default(null),
+  joining_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  employment_type: z.enum(['full_time', 'part_time', 'contract', 'intern']).default('full_time'),
+  employment_status: z.enum(['active', 'inactive']).default('active'),
+  address: z.string().trim().max(300).optional().default(''),
+  emergency_contact: z.string().trim().max(120).optional().default(''),
+  send_invite: z.boolean().optional().default(false),
+});
+
+const hrUpdateEmployeeSchema = createEmployeeSchema.partial().omit({ send_invite: true });
+
+const selfUpdateEmployeeSchema = z.object({
+  phone: z.string().trim().max(30).optional(),
+  address: z.string().trim().max(300).optional(),
+  emergency_contact: z.string().trim().max(120).optional(),
+});
+
+router.get(
+  '/employees',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const companyId = company!.id;
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+    const departmentId = typeof req.query.department_id === 'string' ? req.query.department_id.trim() : '';
+    const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+    const sort = typeof req.query.sort === 'string' ? req.query.sort.trim() : 'created_at';
+
+    const orderColumn =
+      sort === 'full_name' || sort === 'employee_code' || sort === 'joining_date' ? sort : 'created_at';
+    const ascending = orderColumn === 'full_name' || orderColumn === 'employee_code';
+
+    let query = supabase
+      .from('employees')
+      .select(`
+        *,
+        department:departments(name),
+        designation:designations(title),
+        location:locations(name),
+        shift:shifts(name)
+      `)
+      .eq('company_id', companyId)
+      .order(orderColumn, { ascending });
+
+    if (departmentId && departmentId !== 'all') {
+      query = query.eq('department_id', departmentId);
+    }
+    if (status === 'active' || status === 'inactive') {
+      query = query.eq('employment_status', status);
+    }
+
+    const { data, error } = await query;
+    if (error) throw mapDatabaseError(error, 'Failed to load employees.');
+
+    const nameMap = new Map<string, string>();
+    for (const row of data || []) {
+      nameMap.set(row.id, row.full_name);
+    }
+
+    let employees = (data || []).map((row) => ({
+      ...row,
+      department_name: (row as { department?: { name?: string } | null }).department?.name || null,
+      designation_title: (row as { designation?: { title?: string } | null }).designation?.title || null,
+      location_name: (row as { location?: { name?: string } | null }).location?.name || null,
+      shift_name: (row as { shift?: { name?: string } | null }).shift?.name || null,
+      manager_name: row.manager_id ? nameMap.get(row.manager_id) || null : null,
+    }));
+
+    if (search) {
+      employees = employees.filter(
+        (e) =>
+          e.full_name.toLowerCase().includes(search) ||
+          e.email.toLowerCase().includes(search) ||
+          e.employee_code.toLowerCase().includes(search)
+      );
+    }
+
+    res.json({ employees });
+  })
+);
+
+router.get(
+  '/employees/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const { data, error } = await supabase
+      .from('employees')
+      .select(`
+        *,
+        department:departments(name),
+        designation:designations(title),
+        location:locations(name),
+        shift:shifts(name)
+      `)
+      .eq('company_id', company!.id)
+      .eq('id', req.params.id)
+      .single();
+
+    if (error) throw mapDatabaseError(error, 'Employee not found.');
+
+    res.json({
+      employee: {
+        ...data,
+        department_name: (data as { department?: { name?: string } | null }).department?.name || null,
+        designation_title: (data as { designation?: { title?: string } | null }).designation?.title || null,
+        location_name: (data as { location?: { name?: string } | null }).location?.name || null,
+        shift_name: (data as { shift?: { name?: string } | null }).shift?.name || null,
+      },
+    });
+  })
+);
+
+router.post(
+  '/employees',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee: actor } = req.auth!;
+    const input = createEmployeeSchema.parse(req.body);
+
+    if (input.role !== 'employee' && actor!.role !== 'owner') {
+      throw new ApiError(403, 'Only Company Owner can assign Owner or HR/Admin roles.', 'FORBIDDEN');
+    }
+
+    const normalizedCode = input.employee_code.toUpperCase();
+    const normalizedEmail = input.email.toLowerCase();
+
+    // Verify all foreign keys belong to the current workspace
+    await Promise.all([
+      assertBelongsToCompany(supabase, 'departments', input.department_id, company!.id, 'department'),
+      assertBelongsToCompany(supabase, 'designations', input.designation_id, company!.id, 'designation'),
+      assertBelongsToCompany(supabase, 'locations', input.location_id, company!.id, 'location'),
+      assertBelongsToCompany(supabase, 'shifts', input.shift_id, company!.id, 'shift'),
+      assertBelongsToCompany(supabase, 'employees', input.manager_id, company!.id, 'manager'),
+    ]);
+
+    // Check duplicates BEFORE sending an auth invite to avoid orphaned Auth accounts
+    const [{ data: dupCode }, { data: dupEmail }] = await Promise.all([
+      supabase
+        .from('employees')
+        .select('id')
+        .eq('company_id', company!.id)
+        .eq('employee_code', normalizedCode)
+        .maybeSingle(),
+      supabase
+        .from('employees')
+        .select('id')
+        .eq('company_id', company!.id)
+        .eq('email', normalizedEmail)
+        .maybeSingle(),
+    ]);
+    if (dupCode) {
+      throw new ApiError(409, `Employee code ${normalizedCode} is already in use.`, 'CONFLICT');
+    }
+    if (dupEmail) {
+      throw new ApiError(409, `An employee with email ${normalizedEmail} already exists.`, 'CONFLICT');
+    }
+
+    let authUserId: string | null = null;
+    let inviteSent = false;
+    const adminClient = input.send_invite ? createAdminSupabaseClient() : null;
+
+    if (input.send_invite && adminClient) {
+      const { APP_URL } = getServerEnv();
+      const inviteResult = await adminClient.auth.admin.inviteUserByEmail(normalizedEmail, {
+        redirectTo: APP_URL ? `${APP_URL.replace(/\/$/, '')}/` : undefined,
+      });
+      if (inviteResult.error) {
+        console.error('[PEOPLORA Invite Error]', inviteResult.error.message);
+        throw new ApiError(400, 'Could not send account invite email. Please verify the email address.', 'INVITE_ERROR');
+      }
+      authUserId = inviteResult.data.user?.id || null;
+      inviteSent = true;
+    }
+
+    const employeeId = createId('emp');
+    const { data, error } = await supabase
+      .from('employees')
+      .insert({
+        id: employeeId,
+        company_id: company!.id,
+        auth_user_id: authUserId,
+        employee_code: normalizedCode,
+        full_name: input.full_name,
+        email: normalizedEmail,
+        phone: input.phone,
+        role: input.role,
+        department_id: input.department_id || null,
+        designation_id: input.designation_id || null,
+        location_id: input.location_id || null,
+        shift_id: input.shift_id || null,
+        manager_id: input.manager_id || null,
+        joining_date: input.joining_date,
+        employment_type: input.employment_type,
+        employment_status: input.employment_status,
+        address: input.address,
+        emergency_contact: input.emergency_contact,
+      })
+      .select('*')
+      .single();
+
+    if (error) {
+      if (authUserId && adminClient) {
+        await adminClient.auth.admin.deleteUser(authUserId).catch((cleanupErr) => {
+          console.error('[PEOPLORA Invite Rollback Error]', cleanupErr);
+        });
+      }
+      throw mapDatabaseError(error, 'Failed to add employee.');
+    }
+
+    // Initialize current year leave balances from company leave types
+    const year = new Date().getFullYear();
+    const { data: leaveTypes } = await supabase
+      .from('leave_types')
+      .select('id, annual_quota')
+      .eq('company_id', company!.id);
+
+    if (leaveTypes && leaveTypes.length > 0) {
+      await supabase.from('leave_balances').insert(
+        leaveTypes.map((lt) => ({
+          id: createId('lb'),
+          company_id: company!.id,
+          employee_id: employeeId,
+          leave_type_id: lt.id,
+          year,
+          allocated_days: lt.annual_quota,
+          used_days: 0,
+        }))
+      );
+    }
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: actor!.id,
+      action: 'employee.created',
+      entity_type: 'employee',
+      entity_id: employeeId,
+      summary: `Added employee ${input.full_name} (${input.employee_code.toUpperCase()})`,
+    });
+
+    res.status(201).json({ employee: data, invite_sent: inviteSent });
+  })
+);
+
+router.patch(
+  '/employees/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee: actor } = req.auth!;
+    const targetId = req.params.id;
+    const isHrOrOwner = actor!.role === 'owner' || actor!.role === 'hr_admin';
+
+    if (!isHrOrOwner && targetId !== actor!.id) {
+      throw new ApiError(403, 'You can only update your own contact details.', 'FORBIDDEN');
+    }
+
+    const { data: existing, error: fetchErr } = await supabase
+      .from('employees')
+      .select('id, role')
+      .eq('company_id', company!.id)
+      .eq('id', targetId)
+      .single();
+
+    if (fetchErr || !existing) {
+      throw new ApiError(404, 'Employee not found.', 'NOT_FOUND');
+    }
+
+    let updatePayload: Record<string, unknown>;
+    if (isHrOrOwner) {
+      const parsed = hrUpdateEmployeeSchema.parse(req.body);
+      if (parsed.role && parsed.role !== existing.role && actor!.role !== 'owner') {
+        throw new ApiError(403, 'Only Company Owner can change user roles.', 'FORBIDDEN');
+      }
+      if (existing.role === 'owner' && actor!.role !== 'owner') {
+        throw new ApiError(403, 'Only Company Owner can modify the Owner profile.', 'FORBIDDEN');
+      }
+      if (existing.role === 'hr_admin' && targetId !== actor!.id && actor!.role !== 'owner') {
+        throw new ApiError(403, 'Only Company Owner can modify another HR/Admin profile.', 'FORBIDDEN');
+      }
+      await Promise.all([
+        assertBelongsToCompany(supabase, 'departments', parsed.department_id, company!.id, 'department'),
+        assertBelongsToCompany(supabase, 'designations', parsed.designation_id, company!.id, 'designation'),
+        assertBelongsToCompany(supabase, 'locations', parsed.location_id, company!.id, 'location'),
+        assertBelongsToCompany(supabase, 'shifts', parsed.shift_id, company!.id, 'shift'),
+        assertBelongsToCompany(supabase, 'employees', parsed.manager_id, company!.id, 'manager'),
+      ]);
+      if (parsed.manager_id && parsed.manager_id === targetId) {
+        throw new ApiError(400, 'An employee cannot be their own manager.', 'INVALID_REFERENCE');
+      }
+      updatePayload = {
+        ...parsed,
+        ...(parsed.employee_code ? { employee_code: parsed.employee_code.toUpperCase() } : {}),
+        ...(parsed.email ? { email: parsed.email.toLowerCase() } : {}),
+      };
+    } else {
+      updatePayload = selfUpdateEmployeeSchema.parse(req.body);
+    }
+
+    const { data, error } = await supabase
+      .from('employees')
+      .update(updatePayload)
+      .eq('company_id', company!.id)
+      .eq('id', targetId)
+      .select('*')
+      .single();
+
+    if (error) throw mapDatabaseError(error, 'Failed to update employee.');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: actor!.id,
+      action: 'employee.updated',
+      entity_type: 'employee',
+      entity_id: targetId,
+      summary: `Updated employee profile ${data.full_name}`,
+    });
+
+    res.json({ employee: data });
+  })
+);
+
+router.patch(
+  '/employees/:id/status',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee: actor } = req.auth!;
+    const targetId = req.params.id;
+    const { employment_status } = z
+      .object({ employment_status: z.enum(['active', 'inactive']) })
+      .parse(req.body);
+
+    if (targetId === actor!.id && employment_status === 'inactive') {
+      throw new ApiError(400, 'You cannot deactivate your own account.', 'SELF_DEACTIVATE');
+    }
+
+    const { data: existing } = await supabase
+      .from('employees')
+      .select('role, full_name')
+      .eq('company_id', company!.id)
+      .eq('id', targetId)
+      .single();
+
+    if (!existing) throw new ApiError(404, 'Employee not found.', 'NOT_FOUND');
+    if ((existing.role === 'owner' || existing.role === 'hr_admin') && actor!.role !== 'owner') {
+      throw new ApiError(403, 'Only Company Owner can change Owner or HR/Admin status.', 'FORBIDDEN');
+    }
+
+    const { data, error } = await supabase
+      .from('employees')
+      .update({ employment_status })
+      .eq('company_id', company!.id)
+      .eq('id', targetId)
+      .select('*')
+      .single();
+
+    if (error) throw mapDatabaseError(error, 'Failed to update status.');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: actor!.id,
+      action: `employee.${employment_status}`,
+      entity_type: 'employee',
+      entity_id: targetId,
+      summary: `Marked ${existing.full_name} as ${employment_status}`,
+    });
+
+    res.json({ employee: data });
+  })
+);
+
+export default router;

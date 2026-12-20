@@ -1,0 +1,790 @@
+import * as React from 'react';
+import { Plus, Search, Users, Eye, Pencil, UserCheck, UserX } from 'lucide-react';
+import type { Department, Designation, Employee, EmploymentType, Location, Shift, UserRole } from '../types/index.ts';
+import { useAuth } from '../hooks/useAuth.tsx';
+import { apiFetch } from '../lib/api.ts';
+import { employmentTypeLabel, formatDate, getErrorMessage, roleLabel, todayIsoDate } from '../lib/utils.ts';
+import { Button } from '../components/ui/button.tsx';
+import { Card } from '../components/ui/card.tsx';
+import { ConfirmDialog } from '../components/ui/confirm-dialog.tsx';
+import { Dialog } from '../components/ui/dialog.tsx';
+import { Input, Label, Select, Textarea } from '../components/ui/input.tsx';
+import { EmptyState, ErrorBanner, StatusText, TableSkeleton } from '../components/ui/feedback.tsx';
+import { useToast } from '../components/ui/toast.tsx';
+
+interface WorkspaceCatalog {
+  departments: Department[];
+  designations: Designation[];
+  locations: Location[];
+  shifts: Shift[];
+}
+
+function getInitials(name: string) {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('') || 'E';
+}
+
+function EmployeeAvatar({ name, photoUrl, size = 'sm' }: { name: string; photoUrl?: string; size?: 'sm' | 'md' }) {
+  const [imgFailed, setImgFailed] = React.useState(false);
+  const sizeClass = size === 'md' ? 'h-11 w-11 text-sm' : 'h-8 w-8 text-[11px]';
+
+  if (photoUrl && !imgFailed) {
+    return (
+      <img
+        src={photoUrl}
+        alt={name}
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+        className={`${sizeClass} rounded-full object-cover shrink-0 border border-[#29101F]/12 dark:border-[#F2C9D8]/15`}
+      />
+    );
+  }
+
+  return (
+    <div
+      aria-hidden="true"
+      className={`${sizeClass} rounded-full shrink-0 bg-[#F2C9D8]/55 dark:bg-[#29101F] text-[#29101F] dark:text-[#F2C9D8] font-semibold inline-flex items-center justify-center border border-[#29101F]/10 dark:border-[#F2C9D8]/15`}
+    >
+      {getInitials(name)}
+    </div>
+  );
+}
+
+const emptyForm = {
+  employee_code: '',
+  full_name: '',
+  email: '',
+  phone: '',
+  role: 'employee' as UserRole,
+  department_id: '',
+  designation_id: '',
+  location_id: '',
+  shift_id: '',
+  manager_id: '',
+  joining_date: todayIsoDate(),
+  employment_type: 'full_time' as EmploymentType,
+  address: '',
+  emergency_contact: '',
+  send_invite: false,
+};
+
+export function EmployeesPage() {
+  const { role: myRole, employee: me, inviteEnabled } = useAuth();
+  const { showSuccess, showError } = useToast();
+  const isHrOrOwner = myRole === 'owner' || myRole === 'hr_admin';
+  const isOwner = myRole === 'owner';
+
+  const [employees, setEmployees] = React.useState<Employee[]>([]);
+  const [catalog, setCatalog] = React.useState<WorkspaceCatalog>({
+    departments: [],
+    designations: [],
+    locations: [],
+    shifts: [],
+  });
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState('');
+
+  const [search, setSearch] = React.useState('');
+  const [departmentFilter, setDepartmentFilter] = React.useState('all');
+  const [statusFilter, setStatusFilter] = React.useState<'all' | 'active' | 'inactive'>('all');
+  const [sortBy, setSortBy] = React.useState<'created_at' | 'full_name' | 'employee_code' | 'joining_date'>('created_at');
+
+  const [formOpen, setFormOpen] = React.useState(false);
+  const [editing, setEditing] = React.useState<Employee | null>(null);
+  const [viewing, setViewing] = React.useState<Employee | null>(null);
+  const [confirmDeactivate, setConfirmDeactivate] = React.useState<Employee | null>(null);
+  const [statusBusy, setStatusBusy] = React.useState(false);
+  const [form, setForm] = React.useState(emptyForm);
+  const [saving, setSaving] = React.useState(false);
+  const [formError, setFormError] = React.useState('');
+
+  const loadData = React.useCallback(async () => {
+    setError('');
+    try {
+      const params = new URLSearchParams();
+      if (search.trim()) params.set('search', search.trim());
+      if (departmentFilter !== 'all') params.set('department_id', departmentFilter);
+      if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (sortBy !== 'created_at') params.set('sort', sortBy);
+
+      const [empRes, wsRes] = await Promise.all([
+        apiFetch<{ employees: Employee[] }>(`/api/employees?${params.toString()}`),
+        apiFetch<WorkspaceCatalog>('/api/workspace'),
+      ]);
+      setEmployees(empRes.employees || []);
+      setCatalog({
+        departments: wsRes.departments || [],
+        designations: wsRes.designations || [],
+        locations: wsRes.locations || [],
+        shifts: wsRes.shifts || [],
+      });
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [search, departmentFilter, statusFilter, sortBy]);
+
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadData();
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [loadData]);
+
+  const openAdd = () => {
+    setEditing(null);
+    setFormError('');
+    setForm({
+      ...emptyForm,
+      joining_date: todayIsoDate(),
+      send_invite: inviteEnabled,
+    });
+    setFormOpen(true);
+  };
+
+  const openEdit = (emp: Employee) => {
+    setEditing(emp);
+    setFormError('');
+    setForm({
+      employee_code: emp.employee_code,
+      full_name: emp.full_name,
+      email: emp.email,
+      phone: emp.phone || '',
+      role: emp.role,
+      department_id: emp.department_id || '',
+      designation_id: emp.designation_id || '',
+      location_id: emp.location_id || '',
+      shift_id: emp.shift_id || '',
+      manager_id: emp.manager_id || '',
+      joining_date: emp.joining_date,
+      employment_type: emp.employment_type,
+      address: emp.address || '',
+      emergency_contact: emp.emergency_contact || '',
+      send_invite: false,
+    });
+    setFormOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+    setSaving(true);
+    try {
+      const payload =
+        !isHrOrOwner && editing?.id === me?.id
+          ? {
+              phone: form.phone,
+              address: form.address,
+              emergency_contact: form.emergency_contact,
+            }
+          : {
+              ...form,
+              department_id: form.department_id || null,
+              designation_id: form.designation_id || null,
+              location_id: form.location_id || null,
+              shift_id: form.shift_id || null,
+              manager_id: form.manager_id || null,
+            };
+
+      if (editing) {
+        await apiFetch(`/api/employees/${editing.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        showSuccess('Employee details updated.');
+      } else {
+        const res = await apiFetch<{ employee: Employee; invite_sent: boolean }>('/api/employees', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        showSuccess(
+          res.invite_sent ? 'Employee added and invite email sent.' : 'Employee added successfully.'
+        );
+      }
+      setFormOpen(false);
+      await loadData();
+    } catch (err) {
+      setFormError(getErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const executeStatusChange = async (emp: Employee) => {
+    const nextStatus = emp.employment_status === 'active' ? 'inactive' : 'active';
+    setStatusBusy(true);
+    try {
+      await apiFetch(`/api/employees/${emp.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ employment_status: nextStatus }),
+      });
+      showSuccess(`${emp.full_name} marked as ${nextStatus}.`);
+      setConfirmDeactivate(null);
+      await loadData();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setStatusBusy(false);
+    }
+  };
+
+  const handleToggleStatus = (emp: Employee) => {
+    if (emp.employment_status === 'active') {
+      setConfirmDeactivate(emp);
+      return;
+    }
+    void executeStatusChange(emp);
+  };
+
+  const selfOnlyEdit = !isHrOrOwner && editing?.id === me?.id;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[#100B13] dark:text-white">
+            Employees
+          </h1>
+          <p className="text-sm text-[#29101F]/65 dark:text-[#F2C9D8]/65 mt-0.5">
+            {isHrOrOwner
+              ? 'Manage team directory, departments, designations, and employment status.'
+              : 'View your company directory and update your permitted contact information.'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {!isHrOrOwner && me && (
+            <Button variant="outline" onClick={() => openEdit(me)}>
+              <Pencil className="h-4 w-4" />
+              Update my contact info
+            </Button>
+          )}
+          {isHrOrOwner && (
+            <Button onClick={openAdd}>
+              <Plus className="h-4 w-4" />
+              Add employee
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {error && <ErrorBanner message={error} />}
+
+      {/* Filter Bar */}
+      <Card className="p-4 flex flex-col md:flex-row md:items-center gap-3">
+        <div className="relative flex-1 min-w-0">
+          <Search className="h-4 w-4 text-[#29101F]/45 dark:text-[#F2C9D8]/45 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Input
+            placeholder="Search by name, email, or employee ID..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-9"
+          />
+        </div>
+
+        <Select
+          value={departmentFilter}
+          onChange={(e) => setDepartmentFilter(e.target.value)}
+          className="md:w-48"
+          aria-label="Filter by department"
+        >
+          <option value="all">All departments</option>
+          {catalog.departments.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name}
+            </option>
+          ))}
+        </Select>
+
+        <Select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as 'created_at' | 'full_name' | 'employee_code' | 'joining_date')}
+          className="md:w-44"
+          aria-label="Sort employees"
+        >
+          <option value="created_at">Sort: Newest</option>
+          <option value="full_name">Sort: Name A–Z</option>
+          <option value="employee_code">Sort: Employee ID</option>
+          <option value="joining_date">Sort: Joining date</option>
+        </Select>
+
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#F6F1F3] dark:bg-[#29101F]/80 shrink-0">
+          {(['all', 'active', 'inactive'] as const).map((status) => (
+            <button
+              key={status}
+              type="button"
+              onClick={() => setStatusFilter(status)}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium capitalize transition-colors cursor-pointer whitespace-nowrap ${
+                statusFilter === status
+                  ? 'bg-white dark:bg-[#100B13] text-[#100B13] dark:text-white shadow-xs'
+                  : 'text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:text-[#100B13] dark:hover:text-white'
+              }`}
+            >
+              {status}
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      {/* Directory Table */}
+      <Card className="overflow-hidden">
+        {loading ? (
+          <TableSkeleton rows={5} columns={6} />
+        ) : employees.length === 0 ? (
+          <EmptyState
+            icon={<Users className="h-5 w-5" />}
+            title="No employees added yet."
+            description={
+              search || departmentFilter !== 'all' || statusFilter !== 'all'
+                ? 'No employee records matched your current filters.'
+                : 'Add your first employee to begin tracking attendance, leave, and salary records.'
+            }
+            action={
+              isHrOrOwner ? (
+                <Button size="sm" onClick={openAdd}>
+                  <Plus className="h-3.5 w-3.5" />
+                  Add employee
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-[#29101F]/10 dark:border-[#F2C9D8]/12 text-[11px] font-semibold text-[#29101F]/60 dark:text-[#F2C9D8]/60">
+                  <th className="py-3 px-5">Employee</th>
+                  <th className="py-3 px-4">ID</th>
+                  <th className="py-3 px-4">Department</th>
+                  <th className="py-3 px-4">Designation</th>
+                  <th className="py-3 px-4">Role</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#29101F]/8 dark:divide-[#F2C9D8]/10">
+                {employees.map((emp) => (
+                  <tr key={emp.id} className="hover:bg-[#F2C9D8]/16 dark:hover:bg-white/[0.03] transition-colors">
+                    <td className="py-3 px-5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <EmployeeAvatar name={emp.full_name} photoUrl={emp.photo_url} />
+                        <div className="min-w-0">
+                          <div className="font-medium text-[#100B13] dark:text-white truncate">{emp.full_name}</div>
+                          <div className="text-xs text-[#29101F]/60 dark:text-[#F2C9D8]/60 truncate">{emp.email}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-xs text-[#29101F]/80 dark:text-[#F2C9D8]/80 whitespace-nowrap">
+                      {emp.employee_code}
+                    </td>
+                    <td className="py-3 px-4 text-xs text-[#29101F]/80 dark:text-[#F2C9D8]/80">
+                      {emp.department_name || '—'}
+                    </td>
+                    <td className="py-3 px-4 text-xs text-[#29101F]/80 dark:text-[#F2C9D8]/80">
+                      {emp.designation_title || '—'}
+                    </td>
+                    <td className="py-3 px-4 text-xs text-[#29101F]/75 dark:text-[#F2C9D8]/75 whitespace-nowrap">
+                      {roleLabel(emp.role)}
+                    </td>
+                    <td className="py-3 px-4">
+                      <StatusText status={emp.employment_status} />
+                    </td>
+                    <td className="py-3 px-5">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setViewing(emp)}
+                          title="View profile"
+                          aria-label={`View ${emp.full_name}`}
+                          className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:bg-[#29101F]/8 dark:hover:bg-white/10 hover:text-[#100B13] dark:hover:text-white cursor-pointer"
+                        >
+                          <Eye className="h-4 w-4" />
+                        </button>
+                        {(isHrOrOwner || emp.id === me?.id) && (
+                          <button
+                            type="button"
+                            onClick={() => openEdit(emp)}
+                            title="Edit employee"
+                            aria-label={`Edit ${emp.full_name}`}
+                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:bg-[#29101F]/8 dark:hover:bg-white/10 hover:text-[#100B13] dark:hover:text-white cursor-pointer"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                        )}
+                        {isHrOrOwner && emp.id !== me?.id && (emp.role !== 'owner' || isOwner) && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStatus(emp)}
+                            title={emp.employment_status === 'active' ? 'Deactivate' : 'Activate'}
+                            aria-label={emp.employment_status === 'active' ? `Deactivate ${emp.full_name}` : `Activate ${emp.full_name}`}
+                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:bg-[#29101F]/8 dark:hover:bg-white/10 hover:text-[#100B13] dark:hover:text-white cursor-pointer"
+                          >
+                            {emp.employment_status === 'active' ? (
+                              <UserX className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+                            ) : (
+                              <UserCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {/* Add / Edit Employee Dialog */}
+      <Dialog
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        size="lg"
+        title={editing ? (selfOnlyEdit ? 'Update my contact information' : 'Edit employee') : 'Add new employee'}
+        description={
+          selfOnlyEdit
+            ? 'You can update your phone number, address, and emergency contact details.'
+            : 'All employee records are securely scoped to your company workspace.'
+        }
+      >
+        <form onSubmit={handleSave} className="space-y-4">
+          {formError && <ErrorBanner message={formError} />}
+
+          {!selfOnlyEdit && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <Label htmlFor="emp-code">Employee ID</Label>
+                  <Input
+                    id="emp-code"
+                    required
+                    placeholder="EMP-002"
+                    value={form.employee_code}
+                    onChange={(e) => setForm({ ...form, employee_code: e.target.value })}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <Label htmlFor="emp-name">Full name</Label>
+                  <Input
+                    id="emp-name"
+                    required
+                    placeholder="Full name"
+                    value={form.full_name}
+                    onChange={(e) => setForm({ ...form, full_name: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <Label htmlFor="emp-email">Work email</Label>
+                  <Input
+                    id="emp-email"
+                    type="email"
+                    required
+                    placeholder="employee@company.in"
+                    value={form.email}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="emp-phone">Phone</Label>
+                  <Input
+                    id="emp-phone"
+                    placeholder="+91 98765 43210"
+                    value={form.phone}
+                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <Label htmlFor="emp-dept">Department</Label>
+                  <Select
+                    id="emp-dept"
+                    value={form.department_id}
+                    onChange={(e) => setForm({ ...form, department_id: e.target.value })}
+                  >
+                    <option value="">Unassigned</option>
+                    {catalog.departments.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div>
+                  <Label htmlFor="emp-desig">Designation</Label>
+                  <Select
+                    id="emp-desig"
+                    value={form.designation_id}
+                    onChange={(e) => setForm({ ...form, designation_id: e.target.value })}
+                  >
+                    <option value="">Unassigned</option>
+                    {catalog.designations.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.title}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div>
+                  <Label htmlFor="emp-loc">Location</Label>
+                  <Select
+                    id="emp-loc"
+                    value={form.location_id}
+                    onChange={(e) => setForm({ ...form, location_id: e.target.value })}
+                  >
+                    <option value="">Unassigned</option>
+                    {catalog.locations.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div>
+                  <Label htmlFor="emp-shift">Shift</Label>
+                  <Select
+                    id="emp-shift"
+                    value={form.shift_id}
+                    onChange={(e) => setForm({ ...form, shift_id: e.target.value })}
+                  >
+                    <option value="">Default / Unassigned</option>
+                    {catalog.shifts.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.start_time.slice(0, 5)}–{s.end_time.slice(0, 5)})
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <Label htmlFor="emp-joining">Joining date</Label>
+                  <Input
+                    id="emp-joining"
+                    type="date"
+                    required
+                    value={form.joining_date}
+                    onChange={(e) => setForm({ ...form, joining_date: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="emp-type">Employment type</Label>
+                  <Select
+                    id="emp-type"
+                    value={form.employment_type}
+                    onChange={(e) => setForm({ ...form, employment_type: e.target.value as EmploymentType })}
+                  >
+                    <option value="full_time">Full-time</option>
+                    <option value="part_time">Part-time</option>
+                    <option value="contract">Contract</option>
+                    <option value="intern">Intern</option>
+                  </Select>
+                </div>
+                <div>
+                  <Label htmlFor="emp-manager">Reporting manager</Label>
+                  <Select
+                    id="emp-manager"
+                    value={form.manager_id}
+                    onChange={(e) => setForm({ ...form, manager_id: e.target.value })}
+                  >
+                    <option value="">None</option>
+                    {employees
+                      .filter((item) => item.id !== editing?.id)
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.full_name}
+                        </option>
+                      ))}
+                  </Select>
+                </div>
+                <div>
+                  <Label htmlFor="emp-role">Access role</Label>
+                  <Select
+                    id="emp-role"
+                    value={form.role}
+                    disabled={!isOwner && editing?.role === 'owner'}
+                    onChange={(e) => setForm({ ...form, role: e.target.value as UserRole })}
+                  >
+                    <option value="employee">Employee</option>
+                    {isOwner && <option value="hr_admin">HR / Admin</option>}
+                    {isOwner && <option value="owner">Company Owner</option>}
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {selfOnlyEdit && (
+            <div>
+              <Label htmlFor="emp-self-phone">Phone number</Label>
+              <Input
+                id="emp-self-phone"
+                placeholder="+91 98765 43210"
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <Label htmlFor="emp-address">Address</Label>
+              <Textarea
+                id="emp-address"
+                className="min-h-[68px]"
+                placeholder="City, State"
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label htmlFor="emp-emergency">Emergency contact</Label>
+              <Textarea
+                id="emp-emergency"
+                className="min-h-[68px]"
+                placeholder="Name and phone number"
+                value={form.emergency_contact}
+                onChange={(e) => setForm({ ...form, emergency_contact: e.target.value })}
+              />
+            </div>
+          </div>
+
+          {!editing && (
+            <label className="flex items-start gap-2.5 text-xs text-[#29101F]/75 dark:text-[#F2C9D8]/75 pt-1 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.send_invite}
+                disabled={!inviteEnabled}
+                onChange={(e) => setForm({ ...form, send_invite: e.target.checked })}
+                className="mt-0.5 accent-[#FF2D95]"
+              />
+              <span>
+                Email Supabase sign-in invite to this employee
+                {!inviteEnabled && (
+                  <span className="block text-[11px] text-[#29101F]/50 dark:text-[#F2C9D8]/50">
+                    Requires server-side <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> to send automated invites.
+                  </span>
+                )}
+              </span>
+            </label>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12">
+            <Button type="button" variant="outline" onClick={() => setFormOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? 'Saving...' : editing ? 'Save changes' : 'Add employee'}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* View Profile Dialog */}
+      <Dialog
+        open={Boolean(viewing)}
+        onClose={() => setViewing(null)}
+        title={viewing?.full_name || 'Employee profile'}
+        description={viewing ? `${viewing.employee_code} · ${roleLabel(viewing.role)}` : undefined}
+      >
+        {viewing && (
+          <div className="space-y-4 text-sm">
+            <div className="flex items-center gap-3 pb-3 border-b border-[#29101F]/8 dark:border-[#F2C9D8]/10">
+              <EmployeeAvatar name={viewing.full_name} photoUrl={viewing.photo_url} size="md" />
+              <div className="min-w-0">
+                <div className="font-medium text-[#100B13] dark:text-white truncate">{viewing.full_name}</div>
+                <div className="text-xs text-[#29101F]/60 dark:text-[#F2C9D8]/60 truncate">
+                  {viewing.designation_title || roleLabel(viewing.role)}
+                  {viewing.department_name ? ` · ${viewing.department_name}` : ''}
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-y-3 gap-x-6 text-xs">
+              <div>
+                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Email</div>
+                <div className="text-[#100B13] dark:text-white font-medium mt-0.5 break-all">{viewing.email}</div>
+              </div>
+              <div>
+                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Phone</div>
+                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{viewing.phone || '—'}</div>
+              </div>
+              <div>
+                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Department</div>
+                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{viewing.department_name || '—'}</div>
+              </div>
+              <div>
+                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Designation</div>
+                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{viewing.designation_title || '—'}</div>
+              </div>
+              <div>
+                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Location</div>
+                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{viewing.location_name || '—'}</div>
+              </div>
+              <div>
+                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Shift</div>
+                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{viewing.shift_name || 'Default / Unassigned'}</div>
+              </div>
+              <div>
+                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Reporting manager</div>
+                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{viewing.manager_name || '—'}</div>
+              </div>
+              <div>
+                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Joining date</div>
+                <div className="font-mono text-[#100B13] dark:text-white font-medium mt-0.5">
+                  {formatDate(viewing.joining_date)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Employment type</div>
+                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">
+                  {employmentTypeLabel(viewing.employment_type)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Status</div>
+                <div className="mt-0.5"><StatusText status={viewing.employment_status} /></div>
+              </div>
+              <div className="col-span-2">
+                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Emergency contact</div>
+                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">
+                  {viewing.emergency_contact || '—'}
+                </div>
+              </div>
+            </div>
+            {viewing.address && (
+              <div className="text-xs pt-2 border-t border-[#29101F]/8 dark:border-[#F2C9D8]/10">
+                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Address</div>
+                <div className="text-[#100B13] dark:text-white mt-0.5">{viewing.address}</div>
+              </div>
+            )}
+          </div>
+        )}
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(confirmDeactivate)}
+        onClose={() => setConfirmDeactivate(null)}
+        onConfirm={() => confirmDeactivate && void executeStatusChange(confirmDeactivate)}
+        title="Deactivate employee?"
+        description={
+          confirmDeactivate
+            ? `${confirmDeactivate.full_name} (${confirmDeactivate.employee_code}) will be marked inactive and removed from active daily counts. You can reactivate this record anytime.`
+            : ''
+        }
+        confirmLabel="Deactivate"
+        busy={statusBusy}
+      />
+    </div>
+  );
+}

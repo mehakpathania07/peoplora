@@ -1,0 +1,587 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { asyncHandler, ApiError, mapDatabaseError } from '../lib/errors.ts';
+import { createId } from '../lib/ids.ts';
+import { requireRole, requireSupabaseUser, requireWorkspaceMember } from '../middleware/auth.ts';
+
+const router = Router();
+
+const registerSchema = z.object({
+  company_name: z.string().trim().min(2).max(160),
+  company_email: z.string().trim().email(),
+  industry: z.string().trim().max(100).optional().default(''),
+  company_size: z.enum(['1-19', '20-50', '51-150', '151-300', '301-500', '500+']).default('20-50'),
+  country: z.string().trim().min(2).max(80).default('India'),
+  timezone: z.string().trim().min(2).max(80).default('Asia/Kolkata'),
+  owner_name: z.string().trim().min(2).max(120),
+  owner_phone: z.string().trim().max(30).optional().default(''),
+});
+
+const updateCompanySchema = z.object({
+  name: z.string().trim().min(2).max(160).optional(),
+  email: z.string().trim().email().optional(),
+  industry: z.string().trim().max(100).optional(),
+  company_size: z.enum(['1-19', '20-50', '51-150', '151-300', '301-500', '500+']).optional(),
+  country: z.string().trim().min(2).max(80).optional(),
+  timezone: z.string().trim().min(2).max(80).optional(),
+  working_days: z.array(z.enum(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])).min(1).max(7).optional(),
+  brand_color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  setup_completed: z.boolean().optional(),
+});
+
+// Get authenticated user's profile & workspace status
+router.get(
+  '/auth/me',
+  requireSupabaseUser,
+  asyncHandler(async (req, res) => {
+    const auth = req.auth!;
+    res.json({
+      user: {
+        id: auth.userId,
+        email: auth.email,
+      },
+      workspace_exists: Boolean(auth.employee && auth.company),
+      company: auth.company,
+      employee: auth.employee,
+    });
+  })
+);
+
+const verifyRoleSchema = z.object({
+  expected_role: z.enum(['owner', 'hr_admin', 'employee']),
+});
+
+// Verify that the selected sign-in role matches the authenticated user's actual DB role.
+// Never grants permissions; used purely to enforce accurate role-specific sign-in.
+router.post(
+  '/auth/verify-role',
+  requireSupabaseUser,
+  asyncHandler(async (req, res) => {
+    const auth = req.auth!;
+    const { expected_role } = verifyRoleSchema.parse(req.body);
+
+    if (!auth.employee || !auth.company) {
+      if (expected_role !== 'owner') {
+        throw new ApiError(
+          403,
+          'No active workspace membership found for this role. Please contact your Company Owner or HR/Admin.',
+          'WORKSPACE_REQUIRED'
+        );
+      }
+      res.json({
+        verified: true,
+        workspace_exists: false,
+        role: null,
+      });
+      return;
+    }
+
+    if (auth.employee.employment_status !== 'active') {
+      throw new ApiError(
+        403,
+        'Your employee account is inactive. Please contact HR.',
+        'ACCOUNT_INACTIVE'
+      );
+    }
+
+    if (auth.employee.role !== expected_role) {
+      throw new ApiError(
+        403,
+        'The selected role does not match your account. Please select your assigned role and try again.',
+        'ROLE_MISMATCH'
+      );
+    }
+
+    res.json({
+      verified: true,
+      workspace_exists: true,
+      role: auth.employee.role,
+    });
+  })
+);
+
+// Atomic Company Workspace Registration via PostgreSQL RPC
+router.post(
+  '/workspace/register',
+  requireSupabaseUser,
+  asyncHandler(async (req, res) => {
+    const auth = req.auth!;
+    if (auth.employee) {
+      throw new ApiError(409, 'Your account already belongs to a company workspace.', 'WORKSPACE_EXISTS');
+    }
+
+    const input = registerSchema.parse(req.body);
+    const companyId = createId('cmp');
+    const employeeId = createId('emp');
+
+    const { error: rpcError } = await auth.supabase.rpc('register_company_workspace', {
+      p_company_id: companyId,
+      p_employee_id: employeeId,
+      p_company_name: input.company_name,
+      p_company_email: input.company_email,
+      p_industry: input.industry,
+      p_company_size: input.company_size,
+      p_country: input.country,
+      p_timezone: input.timezone,
+      p_owner_name: input.owner_name,
+      p_owner_phone: input.owner_phone,
+    });
+
+    if (rpcError) {
+      throw mapDatabaseError(rpcError, 'Failed to register company workspace.');
+    }
+
+    const [{ data: company }, { data: employee }] = await Promise.all([
+      auth.supabase.from('companies').select('*').eq('id', companyId).single(),
+      auth.supabase.from('employees').select('*').eq('id', employeeId).single(),
+    ]);
+
+    res.status(201).json({ company, employee });
+  })
+);
+
+// Get company settings + org catalogs
+router.get(
+  '/workspace',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const companyId = company!.id;
+
+    const [departmentsRes, designationsRes, locationsRes, shiftsRes, leaveTypesRes, holidaysRes] =
+      await Promise.all([
+        supabase.from('departments').select('*').eq('company_id', companyId).order('name'),
+        supabase.from('designations').select('*').eq('company_id', companyId).order('title'),
+        supabase.from('locations').select('*').eq('company_id', companyId).order('name'),
+        supabase.from('shifts').select('*').eq('company_id', companyId).order('name'),
+        supabase.from('leave_types').select('*').eq('company_id', companyId).order('name'),
+        supabase.from('holidays').select('*').eq('company_id', companyId).order('holiday_date'),
+      ]);
+
+    res.json({
+      company,
+      departments: departmentsRes.data || [],
+      designations: designationsRes.data || [],
+      locations: locationsRes.data || [],
+      shifts: shiftsRes.data || [],
+      leave_types: leaveTypesRes.data || [],
+      holidays: holidaysRes.data || [],
+    });
+  })
+);
+
+// Update company settings (Owner only)
+router.patch(
+  '/workspace',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const input = updateCompanySchema.parse(req.body);
+
+    const { data, error } = await supabase
+      .from('companies')
+      .update(input)
+      .eq('id', company!.id)
+      .select('*')
+      .single();
+
+    if (error) {
+      throw mapDatabaseError(error, 'Failed to update company settings.');
+    }
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: req.auth!.employee!.id,
+      action: 'company.updated',
+      entity_type: 'company',
+      entity_id: company!.id,
+      summary: `Updated company workspace settings (${Object.keys(input).join(', ') || 'settings'})`,
+    });
+
+    res.json({ company: data });
+  })
+);
+
+// Departments CRUD
+router.post(
+  '/workspace/departments',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const body = z
+      .object({
+        name: z.string().trim().min(2).max(100),
+        description: z.string().trim().max(300).optional().default(''),
+      })
+      .parse(req.body);
+
+    const { data, error } = await supabase
+      .from('departments')
+      .insert({ id: createId('dept'), company_id: company!.id, name: body.name, description: body.description })
+      .select('*')
+      .single();
+
+    if (error) throw mapDatabaseError(error, 'Failed to create department.');
+    res.status(201).json({ department: data });
+  })
+);
+
+router.delete(
+  '/workspace/departments/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const { error } = await supabase
+      .from('departments')
+      .delete()
+      .eq('id', req.params.id)
+      .eq('company_id', company!.id);
+    if (error) throw mapDatabaseError(error, 'Failed to delete department.');
+    res.json({ ok: true });
+  })
+);
+
+// Designations CRUD
+router.post(
+  '/workspace/designations',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const body = z
+      .object({
+        title: z.string().trim().min(2).max(100),
+        department_id: z.string().trim().nullable().optional().default(null),
+      })
+      .parse(req.body);
+
+    if (body.department_id) {
+      const { data: dept } = await supabase
+        .from('departments')
+        .select('id')
+        .eq('company_id', company!.id)
+        .eq('id', body.department_id)
+        .maybeSingle();
+      if (!dept) {
+        throw new ApiError(400, 'Selected department does not belong to this workspace.', 'INVALID_REFERENCE');
+      }
+    }
+
+    const { data, error } = await supabase
+      .from('designations')
+      .insert({
+        id: createId('des'),
+        company_id: company!.id,
+        title: body.title,
+        department_id: body.department_id || null,
+      })
+      .select('*')
+      .single();
+
+    if (error) throw mapDatabaseError(error, 'Failed to create designation.');
+    res.status(201).json({ designation: data });
+  })
+);
+
+router.delete(
+  '/workspace/designations/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const { error } = await supabase
+      .from('designations')
+      .delete()
+      .eq('id', req.params.id)
+      .eq('company_id', company!.id);
+    if (error) throw mapDatabaseError(error, 'Failed to delete designation.');
+    res.json({ ok: true });
+  })
+);
+
+// Locations CRUD
+router.post(
+  '/workspace/locations',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const body = z
+      .object({
+        name: z.string().trim().min(2).max(100),
+        city: z.string().trim().max(80).optional().default(''),
+        state: z.string().trim().max(80).optional().default(''),
+        country: z.string().trim().max(80).optional().default('India'),
+        is_headquarters: z.boolean().optional().default(false),
+      })
+      .parse(req.body);
+
+    const { data, error } = await supabase
+      .from('locations')
+      .insert({
+        id: createId('loc'),
+        company_id: company!.id,
+        ...body,
+      })
+      .select('*')
+      .single();
+
+    if (error) throw mapDatabaseError(error, 'Failed to create location.');
+    res.status(201).json({ location: data });
+  })
+);
+
+router.delete(
+  '/workspace/locations/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const { error } = await supabase
+      .from('locations')
+      .delete()
+      .eq('id', req.params.id)
+      .eq('company_id', company!.id);
+    if (error) throw mapDatabaseError(error, 'Failed to delete location.');
+    res.json({ ok: true });
+  })
+);
+
+// Shifts CRUD
+router.post(
+  '/workspace/shifts',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const body = z
+      .object({
+        name: z.string().trim().min(2).max(100),
+        start_time: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/),
+        end_time: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/),
+        grace_minutes: z.coerce.number().int().min(0).max(180).default(15),
+        is_default: z.boolean().optional().default(false),
+      })
+      .parse(req.body);
+
+    const { data, error } = await supabase
+      .from('shifts')
+      .insert({
+        id: createId('shf'),
+        company_id: company!.id,
+        name: body.name,
+        start_time: body.start_time,
+        end_time: body.end_time,
+        grace_minutes: body.grace_minutes,
+        is_default: body.is_default,
+      })
+      .select('*')
+      .single();
+
+    if (error) throw mapDatabaseError(error, 'Failed to create shift.');
+    res.status(201).json({ shift: data });
+  })
+);
+
+router.delete(
+  '/workspace/shifts/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const { error } = await supabase
+      .from('shifts')
+      .delete()
+      .eq('id', req.params.id)
+      .eq('company_id', company!.id);
+    if (error) throw mapDatabaseError(error, 'Failed to delete shift.');
+    res.json({ ok: true });
+  })
+);
+
+// Audit Logs (Company Owner only)
+router.get(
+  '/audit-logs',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const { data, error } = await supabase
+      .from('audit_logs')
+      .select('*, actor:employees!audit_logs_actor_employee_id_fkey(full_name, employee_code)')
+      .eq('company_id', company!.id)
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    if (error) throw mapDatabaseError(error, 'Failed to load audit logs.');
+    const logs = (data || []).map((row) => ({
+      ...row,
+      actor_name: (row as { actor?: { full_name?: string } | null }).actor?.full_name || null,
+      actor_code: (row as { actor?: { employee_code?: string } | null }).actor?.employee_code || null,
+    }));
+    res.json({ logs });
+  })
+);
+
+// Holidays CRUD
+router.post(
+  '/workspace/holidays',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const body = z
+      .object({
+        name: z.string().trim().min(2).max(120),
+        holiday_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        holiday_type: z.enum(['public', 'optional', 'company']).default('public'),
+        description: z.string().trim().max(300).optional().default(''),
+      })
+      .parse(req.body);
+
+    const { data, error } = await supabase
+      .from('holidays')
+      .insert({ id: createId('hol'), company_id: company!.id, ...body })
+      .select('*')
+      .single();
+
+    if (error) throw mapDatabaseError(error, 'Failed to add holiday.');
+    res.status(201).json({ holiday: data });
+  })
+);
+
+router.delete(
+  '/workspace/holidays/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const { error } = await supabase
+      .from('holidays')
+      .delete()
+      .eq('id', req.params.id)
+      .eq('company_id', company!.id);
+    if (error) throw mapDatabaseError(error, 'Failed to delete holiday.');
+    res.json({ ok: true });
+  })
+);
+
+// Announcements CRUD
+router.get(
+  '/announcements',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const { data, error } = await supabase
+      .from('announcements')
+      .select('*, author:employees!announcements_published_by_fkey(full_name)')
+      .eq('company_id', company!.id)
+      .order('created_at', { ascending: false })
+      .limit(20);
+
+    if (error) throw mapDatabaseError(error, 'Failed to load announcements.');
+    const mapped = (data || []).map((row) => ({
+      ...row,
+      author_name: (row as { author?: { full_name?: string } | null }).author?.full_name || null,
+    }));
+    res.json({ announcements: mapped });
+  })
+);
+
+router.post(
+  '/announcements',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee } = req.auth!;
+    const body = z
+      .object({
+        title: z.string().trim().min(2).max(160),
+        body: z.string().trim().min(2).max(2000),
+        category: z.enum(['general', 'policy', 'event', 'holiday']).default('general'),
+      })
+      .parse(req.body);
+
+    const { data, error } = await supabase
+      .from('announcements')
+      .insert({
+        id: createId('ann'),
+        company_id: company!.id,
+        title: body.title,
+        body: body.body,
+        category: body.category,
+        published_by: employee!.id,
+      })
+      .select('*')
+      .single();
+
+    if (error) throw mapDatabaseError(error, 'Failed to publish announcement.');
+    res.status(201).json({ announcement: data });
+  })
+);
+
+router.patch(
+  '/announcements/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const body = z
+      .object({
+        title: z.string().trim().min(2).max(160).optional(),
+        body: z.string().trim().min(2).max(2000).optional(),
+        category: z.enum(['general', 'policy', 'event', 'holiday']).optional(),
+      })
+      .parse(req.body);
+
+    const { data, error } = await supabase
+      .from('announcements')
+      .update(body)
+      .eq('id', req.params.id)
+      .eq('company_id', company!.id)
+      .select('*')
+      .single();
+
+    if (error) throw mapDatabaseError(error, 'Failed to update announcement.');
+    res.json({ announcement: data });
+  })
+);
+
+router.delete(
+  '/announcements/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const { error } = await supabase
+      .from('announcements')
+      .delete()
+      .eq('id', req.params.id)
+      .eq('company_id', company!.id);
+    if (error) throw mapDatabaseError(error, 'Failed to delete announcement.');
+    res.json({ ok: true });
+  })
+);
+
+export default router;
