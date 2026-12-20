@@ -13,6 +13,8 @@ const migrations = [
   'supabase/migrations/0004_indexes_and_constraints.sql',
   'supabase/migrations/0005_user_consents.sql',
   'supabase/migrations/0006_schema_enhancements.sql',
+  'supabase/migrations/0007_security_hardening.sql',
+  'supabase/migrations/0008_auth_and_rls_audit_hardening.sql',
 ];
 
 const envVars = [
@@ -20,6 +22,7 @@ const envVars = [
   { name: 'VITE_SUPABASE_ANON_KEY', scope: 'Frontend', desc: 'Public anon key (safe for browser)' },
   { name: 'SUPABASE_URL', scope: 'Backend', desc: 'Same Supabase Project URL' },
   { name: 'SUPABASE_ANON_KEY', scope: 'Backend', desc: 'Same public anon key' },
+  { name: 'APP_URL', scope: 'Backend', desc: 'Public site origin for email verification & reset redirects' },
   {
     name: 'SUPABASE_SERVICE_ROLE_KEY',
     scope: 'Backend only (optional)',
@@ -57,7 +60,7 @@ export function SetupGuideModal({ open, onClose }: SetupGuideModalProps) {
         <div>
           <h4 className="font-display font-semibold text-sm mb-2">2. Run SQL migrations in order</h4>
           <p className="text-xs text-[#29101F]/70 dark:text-[#F2C9D8]/70 mb-3">
-            Open your Supabase SQL Editor and execute these four files sequentially:
+            Open your Supabase SQL Editor and execute these files sequentially:
           </p>
           <ol className="space-y-1.5 list-decimal list-inside text-xs font-mono text-[#29101F]/85 dark:text-[#F2C9D8]/90">
             {migrations.map((file) => (
@@ -71,7 +74,7 @@ export function SetupGuideModal({ open, onClose }: SetupGuideModalProps) {
         <div>
           <h4 className="font-display font-semibold text-sm mb-1.5">3. Configure Auth Redirect URLs</h4>
           <p className="text-xs text-[#29101F]/70 dark:text-[#F2C9D8]/70 leading-relaxed">
-            In Supabase <strong>Authentication → URL Configuration</strong>, add your app URL to both <strong>Site URL</strong> and <strong>Redirect URLs</strong> so sign-up confirmations and password resets return cleanly to PEOPLORA.
+            In Supabase <strong>Authentication → URL Configuration</strong>, set <strong>Site URL</strong> to your production origin (not localhost) and add both <code className="font-mono">/auth/callback</code> and <code className="font-mono">/auth/callback*</code> for production and local development (<code className="font-mono">http://localhost:3000/auth/callback*</code>) under <strong>Redirect URLs</strong>.
           </p>
         </div>
 

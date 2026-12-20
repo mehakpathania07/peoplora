@@ -2,7 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, ApiError, mapDatabaseError } from '../lib/errors.ts';
 import { createId } from '../lib/ids.ts';
-import { requireRole, requireSupabaseUser, requireWorkspaceMember } from '../middleware/auth.ts';
+import {
+  assertNoForbiddenTenantOverride,
+  requireRole,
+  requireSupabaseUser,
+  requireWorkspaceMember,
+} from '../middleware/auth.ts';
 
 const router = Router();
 
@@ -29,7 +34,13 @@ router.get(
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
     const { supabase, company, employee } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
     const isHrOrOwner = employee!.role === 'owner' || employee!.role === 'hr_admin';
+    const requestedEmployeeId =
+      typeof req.query.employee_id === 'string' ? req.query.employee_id.trim() : '';
+    if (!isHrOrOwner && requestedEmployeeId && requestedEmployeeId !== employee!.id) {
+      throw new ApiError(403, 'You can only view your own salary records.', 'FORBIDDEN');
+    }
     const month = Number(req.query.month) || 0;
     const year = Number(req.query.year) || 0;
 
@@ -100,6 +111,7 @@ router.post(
   requireRole('owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company, employee: actor } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
     const input = salarySchema.parse(req.body);
 
     const gross = input.basic_salary + input.hra + input.other_allowances;
@@ -171,6 +183,7 @@ router.patch(
   requireRole('owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company, employee: actor } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
     const input = salaryUpdateSchema.parse(req.body);
 
     const { data: existing } = await supabase

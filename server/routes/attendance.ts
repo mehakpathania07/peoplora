@@ -2,7 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, ApiError, mapDatabaseError } from '../lib/errors.ts';
 import { createId, getTodayIsoDate } from '../lib/ids.ts';
-import { requireRole, requireSupabaseUser, requireWorkspaceMember } from '../middleware/auth.ts';
+import {
+  assertNoForbiddenTenantOverride,
+  requireRole,
+  requireSupabaseUser,
+  requireWorkspaceMember,
+} from '../middleware/auth.ts';
 
 const router = Router();
 
@@ -33,6 +38,15 @@ router.post(
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
     const { supabase, company, employee } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
+    if (
+      req.body &&
+      typeof req.body === 'object' &&
+      'employee_id' in req.body &&
+      String((req.body as { employee_id?: unknown }).employee_id || '').trim() !== employee!.id
+    ) {
+      throw new ApiError(403, 'You can only check in for your own account.', 'FORBIDDEN');
+    }
     const today = getTodayIsoDate(company!.timezone || 'Asia/Kolkata');
     const body = z.object({ notes: z.string().trim().max(300).optional().default('') }).parse(req.body || {});
 
@@ -128,8 +142,17 @@ router.get(
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
     const { supabase, company, employee } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
     const isHrOrOwner = employee!.role === 'owner' || employee!.role === 'hr_admin';
     const scope = typeof req.query.scope === 'string' ? req.query.scope : 'me';
+    const requestedEmployeeId =
+      typeof req.query.employee_id === 'string' ? req.query.employee_id.trim() : '';
+    if (!isHrOrOwner && scope === 'company') {
+      throw new ApiError(403, 'You do not have permission to view company-wide attendance.', 'FORBIDDEN');
+    }
+    if (!isHrOrOwner && requestedEmployeeId && requestedEmployeeId !== employee!.id) {
+      throw new ApiError(403, 'You can only view your own attendance records.', 'FORBIDDEN');
+    }
     const month = typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month) ? req.query.month : '';
     const dateFilter = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : '';
 
@@ -180,6 +203,7 @@ router.post(
   requireRole('owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
     const body = z
       .object({
         employee_id: z.string().trim().min(1),

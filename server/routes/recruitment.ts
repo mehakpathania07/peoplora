@@ -2,7 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { ApiError, asyncHandler, mapDatabaseError } from '../lib/errors.ts';
 import { createId } from '../lib/ids.ts';
-import { requireRole, requireSupabaseUser, requireWorkspaceMember } from '../middleware/auth.ts';
+import {
+  assertNoForbiddenTenantOverride,
+  requireRole,
+  requireSupabaseUser,
+  requireWorkspaceMember,
+} from '../middleware/auth.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 async function verifyCompanyRef(
@@ -52,7 +57,20 @@ const candidateSchema = z.object({
   notes: z.string().trim().max(1000).optional().default(''),
 });
 
-router.use('/recruitment', requireSupabaseUser, requireWorkspaceMember, requireRole('owner', 'hr_admin'));
+router.use(
+  '/recruitment',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('owner', 'hr_admin'),
+  (req, _res, next) => {
+    try {
+      assertNoForbiddenTenantOverride(req, req.auth!.company!.id);
+      next();
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 router.get(
   '/recruitment/jobs',

@@ -20,11 +20,47 @@ export function getServerEnv(): ServerEnv {
   return {
     PORT: Number.isFinite(portRaw) && portRaw > 0 ? portRaw : 3000,
     NODE_ENV: (process.env.NODE_ENV || 'development').trim(),
-    APP_URL: (process.env.APP_URL || '').trim(),
+    APP_URL: (process.env.APP_URL || process.env.VITE_APP_URL || '').trim(),
     SUPABASE_URL: supabaseUrl,
     SUPABASE_ANON_KEY: supabaseAnonKey,
     SUPABASE_SERVICE_ROLE_KEY: supabaseServiceRoleKey,
   };
+}
+
+function isLocalHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === 'localhost' || lower === '127.0.0.1' || lower === '::1' || lower === '[::1]';
+}
+
+export function getCanonicalAppUrl(env = getServerEnv()): string {
+  if (!env.APP_URL) return '';
+  try {
+    const parsed = new URL(env.APP_URL);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    if (env.NODE_ENV === 'production' && isLocalHostname(parsed.hostname)) {
+      return '';
+    }
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+export function buildServerAuthRedirectUrl(
+  path = '/auth/callback',
+  env = getServerEnv()
+): string | undefined {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const canonical = getCanonicalAppUrl(env);
+  if (canonical) {
+    return `${canonical}${normalizedPath}`;
+  }
+  if (env.NODE_ENV !== 'production') {
+    return `http://localhost:${env.PORT}${normalizedPath}`;
+  }
+  return undefined;
 }
 
 export function isSupabaseServerConfigured(): boolean {

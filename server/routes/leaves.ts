@@ -2,7 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, ApiError, mapDatabaseError } from '../lib/errors.ts';
 import { calculateInclusiveDays, createId } from '../lib/ids.ts';
-import { requireRole, requireSupabaseUser, requireWorkspaceMember } from '../middleware/auth.ts';
+import {
+  assertNoForbiddenTenantOverride,
+  requireRole,
+  requireSupabaseUser,
+  requireWorkspaceMember,
+} from '../middleware/auth.ts';
 
 const router = Router();
 
@@ -12,8 +17,14 @@ router.get(
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
     const { supabase, company, employee } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
     const companyId = company!.id;
     const isHrOrOwner = employee!.role === 'owner' || employee!.role === 'hr_admin';
+    const requestedEmployeeId =
+      typeof req.query.employee_id === 'string' ? req.query.employee_id.trim() : '';
+    if (!isHrOrOwner && requestedEmployeeId && requestedEmployeeId !== employee!.id) {
+      throw new ApiError(403, 'You can only view your own leave records.', 'FORBIDDEN');
+    }
     const rawYear = Number(req.query.year);
     const year = Number.isInteger(rawYear) && rawYear >= 2000 && rawYear <= 2100 ? rawYear : new Date().getFullYear();
 
@@ -95,6 +106,15 @@ router.post(
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
     const { supabase, company, employee } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
+    if (
+      req.body &&
+      typeof req.body === 'object' &&
+      'employee_id' in req.body &&
+      String((req.body as { employee_id?: unknown }).employee_id || '').trim() !== employee!.id
+    ) {
+      throw new ApiError(403, 'You can only apply for leave on your own account.', 'FORBIDDEN');
+    }
     const body = z
       .object({
         leave_type_id: z.string().trim().min(1),

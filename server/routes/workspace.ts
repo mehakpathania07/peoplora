@@ -2,7 +2,13 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, ApiError, mapDatabaseError } from '../lib/errors.ts';
 import { createId } from '../lib/ids.ts';
-import { requireRole, requireSupabaseUser, requireWorkspaceMember } from '../middleware/auth.ts';
+import {
+  assertNoForbiddenTenantOverride,
+  assertVerifiedUserAndRole,
+  requireRole,
+  requireSupabaseUser,
+  requireWorkspaceMember,
+} from '../middleware/auth.ts';
 
 const router = Router();
 
@@ -35,10 +41,18 @@ router.get(
   requireSupabaseUser,
   asyncHandler(async (req, res) => {
     const auth = req.auth!;
+    if (auth.employee && auth.employee.employment_status !== 'active') {
+      throw new ApiError(
+        403,
+        'Your employee account is inactive. Please contact HR.',
+        'ACCOUNT_INACTIVE'
+      );
+    }
     res.json({
       user: {
         id: auth.userId,
         email: auth.email,
+        email_verified: auth.emailVerified,
       },
       workspace_exists: Boolean(auth.employee && auth.company),
       company: auth.company,
@@ -60,43 +74,14 @@ router.post(
     const auth = req.auth!;
     const { expected_role } = verifyRoleSchema.parse(req.body);
 
-    if (!auth.employee || !auth.company) {
-      if (expected_role !== 'owner') {
-        throw new ApiError(
-          403,
-          'No active workspace membership found for this role. Please contact your Company Owner or HR/Admin.',
-          'WORKSPACE_REQUIRED'
-        );
-      }
-      res.json({
-        verified: true,
-        workspace_exists: false,
-        role: null,
-      });
-      return;
-    }
+    const result = assertVerifiedUserAndRole(
+      { email_confirmed_at: auth.emailVerified ? 'verified' : null },
+      auth.employee,
+      auth.company,
+      expected_role
+    );
 
-    if (auth.employee.employment_status !== 'active') {
-      throw new ApiError(
-        403,
-        'Your employee account is inactive. Please contact HR.',
-        'ACCOUNT_INACTIVE'
-      );
-    }
-
-    if (auth.employee.role !== expected_role) {
-      throw new ApiError(
-        403,
-        'The selected role does not match your account. Please select your assigned role and try again.',
-        'ROLE_MISMATCH'
-      );
-    }
-
-    res.json({
-      verified: true,
-      workspace_exists: true,
-      role: auth.employee.role,
-    });
+    res.json(result);
   })
 );
 
@@ -108,6 +93,16 @@ router.post(
     const auth = req.auth!;
     if (auth.employee) {
       throw new ApiError(409, 'Your account already belongs to a company workspace.', 'WORKSPACE_EXISTS');
+    }
+    if (req.body && typeof req.body === 'object') {
+      const raw = req.body as Record<string, unknown>;
+      if ('role' in raw || 'company_id' in raw || 'auth_user_id' in raw) {
+        throw new ApiError(
+          403,
+          'Role, company ID, and account ID cannot be supplied during registration.',
+          'FORBIDDEN_FIELD'
+        );
+      }
     }
 
     const input = registerSchema.parse(req.body);
@@ -179,6 +174,13 @@ router.patch(
   requireRole('owner'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
+    if (req.body && typeof req.body === 'object') {
+      const raw = req.body as Record<string, unknown>;
+      if (('id' in raw && String(raw.id) !== company!.id) || 'created_by' in raw) {
+        throw new ApiError(403, 'You cannot reassign company ownership or ID.', 'FORBIDDEN_FIELD');
+      }
+    }
     const input = updateCompanySchema.parse(req.body);
 
     const { data, error } = await supabase

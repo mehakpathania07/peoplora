@@ -281,6 +281,7 @@ export interface AuthProfileResponse {
   user: {
     id: string;
     email: string;
+    email_verified?: boolean;
   };
   workspace_exists: boolean;
   company: Company | null;
@@ -292,4 +293,13 @@ export interface AppRoute {
   label: string;
 }
 
-export type PublicRoute = 'login' | 'signup' | 'forgot' | 'reset' | 'workspace' | 'about' | 'terms' | 'privacy';
+export type PublicRoute =
+  | 'login'
+  | 'signup'
+  | 'forgot'
+  | 'reset'
+  | 'workspace'
+  | 'auth-callback'
+  | 'about'
+  | 'terms'
+  | 'privacy';

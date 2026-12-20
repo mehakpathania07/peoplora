@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import { asyncHandler } from '../lib/errors.ts';
 import { getTodayIsoDate } from '../lib/ids.ts';
-import { requireSupabaseUser, requireWorkspaceMember } from '../middleware/auth.ts';
+import {
+  assertNoForbiddenTenantOverride,
+  requireSupabaseUser,
+  requireWorkspaceMember,
+} from '../middleware/auth.ts';
 
 const router = Router();
 
@@ -11,6 +15,7 @@ router.get(
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
     const { supabase, company, employee } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
     const companyId = company!.id;
     const today = getTodayIsoDate(company!.timezone || 'Asia/Kolkata');
     const year = Number(today.slice(0, 4));

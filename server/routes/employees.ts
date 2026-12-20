@@ -3,8 +3,15 @@ import { z } from 'zod';
 import { asyncHandler, ApiError, mapDatabaseError } from '../lib/errors.ts';
 import { createId } from '../lib/ids.ts';
 import { createAdminSupabaseClient } from '../lib/supabase.ts';
-import { getServerEnv } from '../lib/env.ts';
-import { requireRole, requireSupabaseUser, requireWorkspaceMember } from '../middleware/auth.ts';
+import { buildServerAuthRedirectUrl } from '../lib/env.ts';
+import {
+  assertNoForbiddenSelfUpdateFields,
+  assertNoForbiddenTenantOverride,
+  requireRole,
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  sanitizeEmployeeForViewer,
+} from '../middleware/auth.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const router = Router();
@@ -60,7 +67,8 @@ router.get(
   requireSupabaseUser,
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
+    const { supabase, company, employee: viewer } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
     const companyId = company!.id;
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
     const departmentId = typeof req.query.department_id === 'string' ? req.query.department_id.trim() : '';
@@ -116,7 +124,11 @@ router.get(
       );
     }
 
-    res.json({ employees });
+    res.json({
+      employees: employees.map((emp) =>
+        sanitizeEmployeeForViewer(emp, viewer!.role, viewer!.id)
+      ),
+    });
   })
 );
 
@@ -125,7 +137,8 @@ router.get(
   requireSupabaseUser,
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
+    const { supabase, company, employee: viewer } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
     const { data, error } = await supabase
       .from('employees')
       .select(`
@@ -141,14 +154,16 @@ router.get(
 
     if (error) throw mapDatabaseError(error, 'Employee not found.');
 
+    const employeeRecord = {
+      ...data,
+      department_name: (data as { department?: { name?: string } | null }).department?.name || null,
+      designation_title: (data as { designation?: { title?: string } | null }).designation?.title || null,
+      location_name: (data as { location?: { name?: string } | null }).location?.name || null,
+      shift_name: (data as { shift?: { name?: string } | null }).shift?.name || null,
+    };
+
     res.json({
-      employee: {
-        ...data,
-        department_name: (data as { department?: { name?: string } | null }).department?.name || null,
-        designation_title: (data as { designation?: { title?: string } | null }).designation?.title || null,
-        location_name: (data as { location?: { name?: string } | null }).location?.name || null,
-        shift_name: (data as { shift?: { name?: string } | null }).shift?.name || null,
-      },
+      employee: sanitizeEmployeeForViewer(employeeRecord, viewer!.role, viewer!.id),
     });
   })
 );
@@ -160,6 +175,10 @@ router.post(
   requireRole('owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company, employee: actor } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
+    if (req.body && typeof req.body === 'object' && 'auth_user_id' in req.body) {
+      throw new ApiError(403, 'Cannot manually assign auth_user_id.', 'FORBIDDEN_FIELD');
+    }
     const input = createEmployeeSchema.parse(req.body);
 
     if (input.role !== 'employee' && actor!.role !== 'owner') {
@@ -205,9 +224,9 @@ router.post(
     const adminClient = input.send_invite ? createAdminSupabaseClient() : null;
 
     if (input.send_invite && adminClient) {
-      const { APP_URL } = getServerEnv();
+      const inviteRedirect = buildServerAuthRedirectUrl('/auth/callback?type=invite');
       const inviteResult = await adminClient.auth.admin.inviteUserByEmail(normalizedEmail, {
-        redirectTo: APP_URL ? `${APP_URL.replace(/\/$/, '')}/` : undefined,
+        redirectTo: inviteRedirect,
       });
       if (inviteResult.error) {
         console.error('[PEOPLORA Invite Error]', inviteResult.error.message);
@@ -312,10 +331,17 @@ router.patch(
     }
 
     let updatePayload: Record<string, unknown>;
+    assertNoForbiddenTenantOverride(req, company!.id);
+    if (req.body && typeof req.body === 'object' && 'auth_user_id' in req.body) {
+      throw new ApiError(403, 'Cannot modify auth_user_id.', 'FORBIDDEN_FIELD');
+    }
     if (isHrOrOwner) {
       const parsed = hrUpdateEmployeeSchema.parse(req.body);
       if (parsed.role && parsed.role !== existing.role && actor!.role !== 'owner') {
         throw new ApiError(403, 'Only Company Owner can change user roles.', 'FORBIDDEN');
+      }
+      if (targetId === actor!.id && parsed.role && parsed.role !== existing.role) {
+        throw new ApiError(403, 'You cannot change your own role.', 'SELF_ROLE_CHANGE');
       }
       if (existing.role === 'owner' && actor!.role !== 'owner') {
         throw new ApiError(403, 'Only Company Owner can modify the Owner profile.', 'FORBIDDEN');
@@ -339,6 +365,7 @@ router.patch(
         ...(parsed.email ? { email: parsed.email.toLowerCase() } : {}),
       };
     } else {
+      assertNoForbiddenSelfUpdateFields(req.body);
       updatePayload = selfUpdateEmployeeSchema.parse(req.body);
     }
 

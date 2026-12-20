@@ -4,6 +4,12 @@ import type { AuthProfileResponse, Company, Employee, UserRole } from '../types/
 import { getSupabaseClient, initSupabaseClient, isSupabaseClientConfigured } from '../lib/supabase.ts';
 import { apiFetch, ApiClientError } from '../lib/api.ts';
 import { PRIVACY_VERSION, TERMS_VERSION } from '../lib/legal.ts';
+import {
+  buildAuthRedirectUrl,
+  INITIAL_CALLBACK_URL,
+  parseAuthCallbackParams,
+  setConfiguredAppUrl,
+} from '../lib/authRedirect.ts';
 
 export interface RegisterCompanyPayload {
   company_name: string;
@@ -51,15 +57,27 @@ interface AuthContextValue {
     expectedRole?: UserRole
   ) => Promise<void>;
   signUp: (payload: SignUpPayload) => Promise<{ needsEmailConfirmation: boolean }>;
+  resendVerificationEmail: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
   updatePassword: (newPassword: string) => Promise<void>;
   registerCompany: (payload: RegisterCompanyPayload) => Promise<void>;
   refreshProfile: () => Promise<void>;
   clearPasswordRecovery: () => void;
+  enterPasswordRecovery: () => void;
+  setCallbackProcessing: (active: boolean) => void;
 }
 
 const AuthContext = React.createContext<AuthContextValue | null>(null);
+
+function isUserEmailConfirmed(user: User | null | undefined): boolean {
+  if (!user) return false;
+  return Boolean(user.email_confirmed_at || user.confirmed_at);
+}
+
+const initialCallbackSnapshot = parseAuthCallbackParams(INITIAL_CALLBACK_URL);
+const startedOnVerificationCallback =
+  initialCallbackSnapshot.isCallbackPath || initialCallbackSnapshot.hasAuthParams;
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [configured, setConfigured] = React.useState(isSupabaseClientConfigured());
@@ -71,8 +89,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [workspaceExists, setWorkspaceExists] = React.useState(false);
   const [profileError, setProfileError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
-  const [isPasswordRecovery, setIsPasswordRecovery] = React.useState(false);
+  const [isPasswordRecovery, setIsPasswordRecovery] = React.useState(
+    () =>
+      startedOnVerificationCallback &&
+      (initialCallbackSnapshot.type === 'recovery' || initialCallbackSnapshot.type === 'invite')
+  );
   const verifyingRoleRef = React.useRef(false);
+  const callbackProcessingRef = React.useRef(startedOnVerificationCallback);
+
+  const clearAuthState = React.useCallback(() => {
+    setSession(null);
+    setUser(null);
+    setCompany(null);
+    setEmployee(null);
+    setWorkspaceExists(false);
+  }, []);
 
   const persistPendingConsent = React.useCallback(async (activeUser: User) => {
     const meta = activeUser.user_metadata as
@@ -104,15 +135,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const { data: sessionData } = await client.auth.getSession();
     const activeSession = sessionData.session;
-    setSession(activeSession);
-    setUser(activeSession?.user ?? null);
 
     if (!activeSession) {
-      setCompany(null);
-      setEmployee(null);
-      setWorkspaceExists(false);
+      clearAuthState();
       return;
     }
+
+    if (!isUserEmailConfirmed(activeSession.user)) {
+      await client.auth.signOut().catch(() => undefined);
+      clearAuthState();
+      setProfileError('Please verify your email address before accessing your workspace.');
+      return;
+    }
+
+    setSession(activeSession);
+    setUser(activeSession.user);
 
     await persistPendingConsent(activeSession.user);
 
@@ -123,14 +160,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setWorkspaceExists(profile.workspace_exists);
       setProfileError(null);
     } catch (err) {
-      if (err instanceof ApiClientError && err.status === 401) {
-        setCompany(null);
-        setEmployee(null);
-        setWorkspaceExists(false);
-        setProfileError(null);
+      if (
+        err instanceof ApiClientError &&
+        (err.status === 401 ||
+          err.code === 'EMAIL_NOT_VERIFIED' ||
+          err.code === 'ACCOUNT_INACTIVE')
+      ) {
         await client.auth.signOut().catch(() => undefined);
-        setSession(null);
-        setUser(null);
+        clearAuthState();
+        setProfileError(err.status === 401 ? null : err.message);
       } else {
         setProfileError(
           err instanceof Error
@@ -139,7 +177,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         );
       }
     }
-  }, [persistPendingConsent]);
+  }, [clearAuthState, persistPendingConsent]);
 
   React.useEffect(() => {
     let mounted = true;
@@ -151,11 +189,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const status = await apiFetch<{
           supabaseConfigured: boolean;
           inviteEnabled: boolean;
+          appUrl?: string;
           supabaseUrl?: string;
           supabaseAnonKey?: string;
         }>('/api/config/status');
 
         if (mounted) {
+          if (status.appUrl) {
+            setConfiguredAppUrl(status.appUrl);
+          }
           setInviteEnabled(Boolean(status.inviteEnabled));
           if (!client && status.supabaseConfigured && status.supabaseUrl && status.supabaseAnonKey) {
             client = initSupabaseClient(status.supabaseUrl, status.supabaseAnonKey);
@@ -171,23 +213,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (!mounted) return;
           if (event === 'PASSWORD_RECOVERY') {
             setIsPasswordRecovery(true);
+            setSession(nextSession);
+            setUser(nextSession?.user ?? null);
+            return;
+          }
+          // Hold off mutating React auth state until server-side role verification or callback completes
+          if (verifyingRoleRef.current || callbackProcessingRef.current) {
+            if (event === 'SIGNED_OUT') {
+              clearAuthState();
+            }
+            return;
+          }
+          if (event === 'SIGNED_OUT') {
+            clearAuthState();
+            setProfileError(null);
+            setIsPasswordRecovery(false);
+            return;
+          }
+          if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+            void loadProfile();
+            return;
           }
           setSession(nextSession);
           setUser(nextSession?.user ?? null);
-          if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
-            if (!verifyingRoleRef.current) {
-              void loadProfile();
-            }
-          } else if (event === 'SIGNED_OUT') {
-            setCompany(null);
-            setEmployee(null);
-            setWorkspaceExists(false);
-            setProfileError(null);
-            setIsPasswordRecovery(false);
-          }
         });
         unsubscribe = () => listener.subscription.unsubscribe();
-        await loadProfile();
+
+        if (!callbackProcessingRef.current) {
+          await loadProfile();
+        }
       }
 
       if (mounted) {
@@ -201,7 +255,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       mounted = false;
       if (unsubscribe) unsubscribe();
     };
-  }, [loadProfile]);
+  }, [clearAuthState, loadProfile]);
 
   const signIn = React.useCallback(
     async (
@@ -224,10 +278,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Ignore storage restrictions
       }
 
-      verifyingRoleRef.current = Boolean(expectedRole);
+      verifyingRoleRef.current = true;
       try {
-        const { error } = await client.auth.signInWithPassword({ email: email.trim(), password });
-        if (error) throw new Error(error.message);
+        const { data, error } = await client.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (error) {
+          if (error.message.toLowerCase().includes('email not confirmed')) {
+            throw new Error(
+              'Please verify your email address before signing in. Check your inbox for the confirmation link.'
+            );
+          }
+          throw new Error(error.message);
+        }
+
+        if (!isUserEmailConfirmed(data.user)) {
+          await client.auth.signOut().catch(() => undefined);
+          clearAuthState();
+          throw new Error(
+            'Please verify your email address before signing in. Check your inbox for the confirmation link.'
+          );
+        }
 
         if (expectedRole) {
           try {
@@ -240,22 +312,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             );
           } catch (verifyErr) {
             await client.auth.signOut().catch(() => undefined);
-            setSession(null);
-            setUser(null);
-            setCompany(null);
-            setEmployee(null);
-            setWorkspaceExists(false);
+            clearAuthState();
             setProfileError(null);
             throw verifyErr;
           }
         }
 
+        setProfileError(null);
         await loadProfile();
       } finally {
         verifyingRoleRef.current = false;
       }
     },
-    [loadProfile]
+    [clearAuthState, loadProfile]
   );
 
   const signUp = React.useCallback(
@@ -268,11 +337,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Please accept both the Terms & Conditions and the Privacy Policy to continue.');
       }
       const consentedAt = new Date().toISOString();
+      const emailRedirectTo = buildAuthRedirectUrl('/auth/callback', { type: 'signup' });
       const { data, error } = await client.auth.signUp({
         email: email.trim(),
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/`,
+          emailRedirectTo,
           data: {
             full_name: fullName.trim(),
             terms_version: TERMS_VERSION,
@@ -284,7 +354,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       if (error) throw new Error(error.message);
 
-      if (data.session) {
+      if (data.session && isUserEmailConfirmed(data.user)) {
         await apiFetch('/api/consents', {
           method: 'POST',
           body: JSON.stringify({
@@ -304,31 +374,55 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           });
         }
         await loadProfile();
+        return { needsEmailConfirmation: false };
       }
-      return { needsEmailConfirmation: !data.session };
+
+      if (data.session && !isUserEmailConfirmed(data.user)) {
+        await client.auth.signOut().catch(() => undefined);
+        clearAuthState();
+      }
+
+      return { needsEmailConfirmation: true };
     },
-    [loadProfile]
+    [clearAuthState, loadProfile]
   );
+
+  const resendVerificationEmail = React.useCallback(async (email: string) => {
+    const client = getSupabaseClient();
+    if (!client) {
+      throw new Error('Supabase is not configured.');
+    }
+    const emailRedirectTo = buildAuthRedirectUrl('/auth/callback', { type: 'signup' });
+    const { error } = await client.auth.resend({
+      type: 'signup',
+      email: email.trim(),
+      options: { emailRedirectTo },
+    });
+    if (error) throw new Error(error.message);
+  }, []);
 
   const signOut = React.useCallback(async () => {
     const client = getSupabaseClient();
     if (!client) return;
+    try {
+      sessionStorage.removeItem('peoplora-ephemeral-session');
+    } catch {
+      // Ignore storage restrictions
+    }
     await client.auth.signOut();
-    setSession(null);
-    setUser(null);
-    setCompany(null);
-    setEmployee(null);
-    setWorkspaceExists(false);
+    clearAuthState();
     setProfileError(null);
-  }, []);
+    setIsPasswordRecovery(false);
+  }, [clearAuthState]);
 
   const requestPasswordReset = React.useCallback(async (email: string) => {
     const client = getSupabaseClient();
     if (!client) {
       throw new Error('Supabase is not configured.');
     }
+    const redirectTo = buildAuthRedirectUrl('/auth/callback', { type: 'recovery' });
     const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/`,
+      redirectTo,
     });
     if (error) throw new Error(error.message);
   }, []);
@@ -354,6 +448,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [loadProfile]
   );
 
+  const setCallbackProcessing = React.useCallback((active: boolean) => {
+    callbackProcessingRef.current = active;
+  }, []);
+
+  const enterPasswordRecovery = React.useCallback(() => {
+    callbackProcessingRef.current = false;
+    setIsPasswordRecovery(true);
+  }, []);
+
   const value = React.useMemo<AuthContextValue>(
     () => ({
       configured,
@@ -369,12 +472,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isPasswordRecovery,
       signIn,
       signUp,
+      resendVerificationEmail,
       signOut,
       requestPasswordReset,
       updatePassword,
       registerCompany,
       refreshProfile: loadProfile,
       clearPasswordRecovery: () => setIsPasswordRecovery(false),
+      enterPasswordRecovery,
+      setCallbackProcessing,
     }),
     [
       configured,
@@ -389,11 +495,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isPasswordRecovery,
       signIn,
       signUp,
+      resendVerificationEmail,
       signOut,
       requestPasswordReset,
       updatePassword,
       registerCompany,
       loadProfile,
+      enterPasswordRecovery,
+      setCallbackProcessing,
     ]
   );
 

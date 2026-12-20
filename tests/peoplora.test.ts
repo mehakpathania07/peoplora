@@ -3,8 +3,85 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { calculateInclusiveDays, createId } from '../server/lib/ids.ts';
 import { ApiError, mapDatabaseError } from '../server/lib/errors.ts';
+import { buildServerAuthRedirectUrl, getCanonicalAppUrl } from '../server/lib/env.ts';
+import {
+  assertNoForbiddenSelfUpdateFields,
+  assertNoForbiddenTenantOverride,
+  assertVerifiedUserAndRole,
+  requireRole,
+  requireWorkspaceMember,
+  ROLE_MISMATCH_MESSAGE,
+  sanitizeEmployeeForViewer,
+} from '../server/middleware/auth.ts';
+import type { Request, Response } from 'express';
+import {
+  buildAuthRedirectUrl,
+  mapAuthCallbackError,
+  parseAuthCallbackParams,
+  resolveAuthBaseUrl,
+} from '../src/lib/authRedirect.ts';
 import { formatINR, roleLabel } from '../src/lib/utils.ts';
 import { createApiApp } from '../server/app.ts';
+import type { Company, Employee, UserRole } from '../src/types/index.ts';
+
+function runMiddleware(
+  mw: (req: Request, res: Response, next: (err?: unknown) => void) => void,
+  req: Partial<Request>
+): unknown {
+  let captured: unknown = undefined;
+  mw(req as Request, {} as Response, (err?: unknown) => {
+    captured = err ?? null;
+  });
+  return captured;
+}
+
+function makeCompany(id = 'cmp_test'): Company {
+  return {
+    id,
+    name: 'Test Corp',
+    email: 'hr@testcorp.in',
+    industry: 'Information Technology',
+    company_size: '20-50',
+    country: 'India',
+    timezone: 'Asia/Kolkata',
+    currency: 'INR',
+    working_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+    brand_color: '#FF2D95',
+    setup_completed: true,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  };
+}
+
+function makeEmployee(
+  role: Employee['role'],
+  status: Employee['employment_status'] = 'active',
+  overrides: Partial<Employee> = {}
+): Employee {
+  return {
+    id: `emp_${role}`,
+    company_id: 'cmp_test',
+    auth_user_id: 'usr_test',
+    employee_code: 'EMP-001',
+    full_name: 'Test User',
+    email: 'user@testcorp.in',
+    phone: '+91 98765 43210',
+    role,
+    department_id: null,
+    designation_id: null,
+    location_id: null,
+    shift_id: null,
+    manager_id: null,
+    joining_date: '2026-01-01',
+    employment_type: 'full_time',
+    employment_status: status,
+    address: '123 Private Street, Mumbai',
+    emergency_contact: 'Family +91 99999 00000',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    ...overrides,
+  };
+}
 
 test('createId generates prefixed unique identifiers', () => {
   const a = createId('emp');
@@ -30,6 +107,287 @@ test('roleLabel returns exact human-readable labels for the 3 roles', () => {
   assert.equal(roleLabel('employee'), 'Employee');
 });
 
+test('full 3x3 role impersonation matrix, email verification, and session refresh checks', () => {
+  const company = makeCompany();
+  const verifiedUser = { email_confirmed_at: '2026-12-01T10:00:00Z' };
+  const unverifiedUser = { email_confirmed_at: null, confirmed_at: null };
+  const roles: UserRole[] = ['owner', 'hr_admin', 'employee'];
+
+  // Scenarios 1–7: Exhaustive 3x3 role matrix
+  for (const actualRole of roles) {
+    for (const selectedRole of roles) {
+      if (actualRole === selectedRole) {
+        const ok = assertVerifiedUserAndRole(
+          verifiedUser,
+          makeEmployee(actualRole),
+          company,
+          selectedRole
+        );
+        assert.deepEqual(ok, { verified: true, workspace_exists: true, role: actualRole });
+      } else {
+        assert.throws(
+          () =>
+            assertVerifiedUserAndRole(
+              verifiedUser,
+              makeEmployee(actualRole),
+              company,
+              selectedRole
+            ),
+          (err: unknown) =>
+            err instanceof ApiError &&
+            err.statusCode === 403 &&
+            err.code === 'ROLE_MISMATCH' &&
+            err.message === ROLE_MISMATCH_MESSAGE,
+          `Expected rejection for actual=${actualRole}, selected=${selectedRole}`
+        );
+      }
+    }
+  }
+
+  // Scenario 12: Unverified email attempting protected access
+  assert.throws(
+    () => assertVerifiedUserAndRole(unverifiedUser, makeEmployee('owner'), company, 'owner'),
+    (err: unknown) =>
+      err instanceof ApiError && err.statusCode === 403 && err.code === 'EMAIL_NOT_VERIFIED'
+  );
+  const unverifiedMemberErr = runMiddleware(requireWorkspaceMember, {
+    auth: {
+      userId: 'usr_1',
+      email: 'u@test.in',
+      emailVerified: false,
+      accessToken: 'tok',
+      supabase: {} as never,
+      employee: makeEmployee('owner'),
+      company,
+    },
+  });
+  assert.ok(unverifiedMemberErr instanceof ApiError);
+  assert.equal(unverifiedMemberErr.statusCode, 403);
+  assert.equal(unverifiedMemberErr.code, 'EMAIL_NOT_VERIFIED');
+
+  // Inactive employee rejected
+  assert.throws(
+    () =>
+      assertVerifiedUserAndRole(
+        verifiedUser,
+        makeEmployee('employee', 'inactive'),
+        company,
+        'employee'
+      ),
+    (err: unknown) =>
+      err instanceof ApiError && err.statusCode === 403 && err.code === 'ACCOUNT_INACTIVE'
+  );
+
+  // Scenario 13: Session refresh after DB role demotion or deactivation rejects stale privilege
+  const demotedEmployee = makeEmployee('employee');
+  assert.throws(
+    () => assertVerifiedUserAndRole(verifiedUser, demotedEmployee, company, 'owner'),
+    (err: unknown) => err instanceof ApiError && err.statusCode === 403
+  );
+  const ownerOnlyErr = runMiddleware(requireRole('owner'), {
+    auth: {
+      userId: 'usr_1',
+      email: 'u@test.in',
+      emailVerified: true,
+      accessToken: 'tok',
+      supabase: {} as never,
+      employee: demotedEmployee,
+      company,
+    },
+  });
+  assert.ok(ownerOnlyErr instanceof ApiError);
+  assert.equal(ownerOnlyErr.statusCode, 403);
+
+  // HR/Admin cannot invoke Owner-only middleware
+  const hrOwnerErr = runMiddleware(requireRole('owner'), {
+    auth: {
+      userId: 'usr_hr',
+      email: 'hr@test.in',
+      emailVerified: true,
+      accessToken: 'tok',
+      supabase: {} as never,
+      employee: makeEmployee('hr_admin'),
+      company,
+    },
+  });
+  assert.ok(hrOwnerErr instanceof ApiError);
+  assert.equal(hrOwnerErr.statusCode, 403);
+
+  // First-company-owner onboarding without existing employee record -> allowed only for owner
+  const onboardingOwner = assertVerifiedUserAndRole(verifiedUser, null, null, 'owner');
+  assert.deepEqual(onboardingOwner, { verified: true, workspace_exists: false, role: null });
+  for (const nonOwnerRole of ['employee', 'hr_admin'] as const) {
+    assert.throws(
+      () => assertVerifiedUserAndRole(verifiedUser, null, null, nonOwnerRole),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.statusCode === 403 &&
+        err.code === 'WORKSPACE_REQUIRED' &&
+        err.message === ROLE_MISMATCH_MESSAGE
+    );
+  }
+});
+
+test('tenant override, forged role, self-role-change, and colleague PII guards enforce isolation', () => {
+  // Scenario 9: Direct API request with another company's ID (query or body)
+  assert.doesNotThrow(() =>
+    assertNoForbiddenTenantOverride({ query: { company_id: 'cmp_A' }, body: {} }, 'cmp_A')
+  );
+  assert.throws(
+    () => assertNoForbiddenTenantOverride({ query: { company_id: 'cmp_B' } }, 'cmp_A'),
+    (err: unknown) =>
+      err instanceof ApiError && err.statusCode === 403 && err.code === 'TENANT_MISMATCH'
+  );
+  assert.throws(
+    () => assertNoForbiddenTenantOverride({ body: { company_id: 'cmp_B' } }, 'cmp_A'),
+    (err: unknown) =>
+      err instanceof ApiError && err.statusCode === 403 && err.code === 'TENANT_MISMATCH'
+  );
+
+  // Scenario 8 & 11: Employee attempting to modify their own role or protected fields
+  assert.doesNotThrow(() =>
+    assertNoForbiddenSelfUpdateFields({ phone: '+91 90000 00000', address: 'New Address' })
+  );
+  for (const payload of [
+    { role: 'owner' },
+    { role: 'hr_admin' },
+    { company_id: 'cmp_other' },
+    { auth_user_id: 'usr_other' },
+    { employment_status: 'active' },
+  ]) {
+    assert.throws(
+      () => assertNoForbiddenSelfUpdateFields(payload),
+      (err: unknown) =>
+        err instanceof ApiError && err.statusCode === 403 && err.code === 'FORBIDDEN_FIELD'
+    );
+  }
+
+  // Scenario 10: Colleague private contact info stripped for employees, retained for self & HR/Owner
+  const colleague = makeEmployee('employee', 'active', { id: 'emp_colleague' });
+  const viewByOtherEmployee = sanitizeEmployeeForViewer(
+    colleague,
+    'employee',
+    'emp_me'
+  ) as unknown as Record<string, unknown>;
+  assert.equal('phone' in viewByOtherEmployee, false);
+  assert.equal('address' in viewByOtherEmployee, false);
+  assert.equal('emergency_contact' in viewByOtherEmployee, false);
+  assert.equal('auth_user_id' in viewByOtherEmployee, false);
+  assert.equal(viewByOtherEmployee.full_name, colleague.full_name);
+
+  const viewOwn = sanitizeEmployeeForViewer(colleague, 'employee', 'emp_colleague');
+  assert.equal(viewOwn.phone, colleague.phone);
+  assert.equal(viewOwn.address, colleague.address);
+
+  const viewByHr = sanitizeEmployeeForViewer(colleague, 'hr_admin', 'emp_hr');
+  assert.equal(viewByHr.phone, colleague.phone);
+});
+
+test('email verification and reset redirect URLs never leak localhost in production', () => {
+  const baseEnv = {
+    PORT: 3000,
+    SUPABASE_URL: '',
+    SUPABASE_ANON_KEY: '',
+    SUPABASE_SERVICE_ROLE_KEY: '',
+  };
+
+  // Production with valid APP_URL
+  assert.equal(
+    getCanonicalAppUrl({ ...baseEnv, NODE_ENV: 'production', APP_URL: 'https://peoplora.example.com/some/path' }),
+    'https://peoplora.example.com'
+  );
+  assert.equal(
+    buildServerAuthRedirectUrl('/auth/callback?type=invite', {
+      ...baseEnv,
+      NODE_ENV: 'production',
+      APP_URL: 'https://peoplora.example.com',
+    }),
+    'https://peoplora.example.com/auth/callback?type=invite'
+  );
+
+  // Production with accidentally configured localhost APP_URL must ignore localhost
+  assert.equal(
+    getCanonicalAppUrl({ ...baseEnv, NODE_ENV: 'production', APP_URL: 'http://localhost:3000' }),
+    ''
+  );
+  assert.equal(
+    buildServerAuthRedirectUrl('/auth/callback?type=invite', {
+      ...baseEnv,
+      NODE_ENV: 'production',
+      APP_URL: 'http://localhost:3000',
+    }),
+    undefined
+  );
+
+  // Development fallback uses localhost:3000
+  assert.equal(
+    buildServerAuthRedirectUrl('/auth/callback?type=invite', {
+      ...baseEnv,
+      NODE_ENV: 'development',
+      APP_URL: '',
+    }),
+    'http://localhost:3000/auth/callback?type=invite'
+  );
+
+  // Client redirect helper blocks localhost APP_URL on production hostnames
+  assert.equal(
+    resolveAuthBaseUrl({
+      configuredAppUrl: 'http://localhost:3000',
+      windowOrigin: 'https://peoplora.example.com',
+      windowHostname: 'peoplora.example.com',
+    }),
+    'https://peoplora.example.com'
+  );
+  assert.equal(
+    buildAuthRedirectUrl(
+      '/auth/callback',
+      { type: 'signup' },
+      {
+        configuredAppUrl: 'https://peoplora.example.com',
+        windowOrigin: 'https://peoplora.example.com',
+        windowHostname: 'peoplora.example.com',
+      }
+    ),
+    'https://peoplora.example.com/auth/callback?type=signup'
+  );
+  assert.equal(
+    buildAuthRedirectUrl(
+      '/auth/callback',
+      { type: 'recovery' },
+      {
+        configuredAppUrl: '',
+        windowOrigin: 'http://localhost:3000',
+        windowHostname: 'localhost',
+      }
+    ),
+    'http://localhost:3000/auth/callback?type=recovery'
+  );
+});
+
+test('parseAuthCallbackParams and mapAuthCallbackError handle valid, expired, and invalid links', () => {
+  const pkce = parseAuthCallbackParams('https://peoplora.example.com/auth/callback?code=abc123&type=signup');
+  assert.equal(pkce.isCallbackPath, true);
+  assert.equal(pkce.hasAuthParams, true);
+  assert.equal(pkce.code, 'abc123');
+  assert.equal(pkce.type, 'signup');
+
+  const tokenHash = parseAuthCallbackParams(
+    'https://peoplora.example.com/auth/callback?token_hash=xyz789&type=recovery'
+  );
+  assert.equal(tokenHash.tokenHash, 'xyz789');
+  assert.equal(tokenHash.type, 'recovery');
+
+  const expiredHash = parseAuthCallbackParams(
+    'https://peoplora.example.com/#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired'
+  );
+  assert.equal(expiredHash.hasAuthParams, true);
+  assert.equal(expiredHash.errorCode, 'otp_expired');
+  assert.match(mapAuthCallbackError(expiredHash.errorCode, expiredHash.errorDescription), /expired/i);
+
+  assert.match(mapAuthCallbackError('invalid_token', 'Invalid link'), /invalid/i);
+  assert.match(mapAuthCallbackError('', 'Token has already been used'), /already been used/i);
+});
+
 test('mapDatabaseError never leaks raw internal PostgreSQL error messages', () => {
   const mapped = mapDatabaseError(
     { code: '42P01', message: 'relation "secret_internal_table" does not exist' },
@@ -44,7 +402,7 @@ test('mapDatabaseError never leaks raw internal PostgreSQL error messages', () =
   assert.equal(mapDatabaseError({ code: 'PGRST116', message: 'none' }, 'fallback').statusCode, 404);
 });
 
-test('Express API enforces auth, security headers, safe CORS, and clean 404s', async () => {
+test('Express API enforces auth after logout, security headers, safe CORS, and clean 404s', async () => {
   const app = createApiApp();
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -74,6 +432,7 @@ test('Express API enforces auth, security headers, safe CORS, and clean 404s', a
 
     const statusJson = (await statusRes.json()) as Record<string, unknown>;
     assert.equal(typeof statusJson.supabaseConfigured, 'boolean');
+    assert.equal(typeof statusJson.appUrl, 'string');
     assert.equal('serviceRoleKey' in statusJson, false);
     assert.equal('SUPABASE_SERVICE_ROLE_KEY' in statusJson, false);
 
@@ -91,13 +450,14 @@ test('Express API enforces auth, security headers, safe CORS, and clean 404s', a
     });
     assert.equal(badJsonRes.status, 400);
 
-    // Protected endpoints require valid Bearer authentication
+    // Scenario 14: Protected endpoints require valid Bearer authentication (401 after logout)
     const protectedRequests: Array<{ method: string; path: string }> = [
       { method: 'GET', path: '/api/auth/me' },
       { method: 'POST', path: '/api/auth/verify-role' },
       { method: 'GET', path: '/api/dashboard' },
       { method: 'GET', path: '/api/employees' },
       { method: 'POST', path: '/api/employees' },
+      { method: 'PATCH', path: '/api/employees/emp_self' },
       { method: 'GET', path: '/api/attendance' },
       { method: 'POST', path: '/api/attendance/check-in' },
       { method: 'GET', path: '/api/leaves' },
@@ -106,6 +466,7 @@ test('Express API enforces auth, security headers, safe CORS, and clean 404s', a
       { method: 'GET', path: '/api/recruitment/candidates' },
       { method: 'PATCH', path: '/api/recruitment/candidates/can_test' },
       { method: 'GET', path: '/api/salaries' },
+      { method: 'GET', path: '/api/salaries?employee_id=emp_other' },
       { method: 'GET', path: '/api/audit-logs' },
       { method: 'GET', path: '/api/consents/me' },
       { method: 'GET', path: '/api/notifications' },
@@ -115,6 +476,12 @@ test('Express API enforces auth, security headers, safe CORS, and clean 404s', a
       const res = await fetch(`${baseUrl}${req.path}`, { method: req.method });
       assert.equal(res.status, 401, `Expected 401 for unauthenticated ${req.method} ${req.path}`);
     }
+
+    // Empty Bearer token must also fail with 401
+    const emptyBearerRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: 'Bearer ' },
+    });
+    assert.equal(emptyBearerRes.status, 401);
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve()))

@@ -19,6 +19,9 @@ Open **SQL Editor** in your Supabase dashboard and run each migration file in ex
 3. `supabase/migrations/0003_rls_policies.sql`
 4. `supabase/migrations/0004_indexes_and_constraints.sql`
 5. `supabase/migrations/0005_user_consents.sql`
+6. `supabase/migrations/0006_schema_enhancements.sql`
+7. `supabase/migrations/0007_security_hardening.sql`
+8. `supabase/migrations/0008_auth_and_rls_audit_hardening.sql`
 
 Alternatively, with the Supabase CLI installed locally:
 
@@ -33,12 +36,20 @@ supabase db push
 
 In **Authentication → URL Configuration**:
 
-- Set **Site URL** to your production domain (e.g., `https://your-app.vercel.app`).
-- Add **Redirect URLs**:
-  - `http://localhost:3000/`
+- Set **Site URL** to your **production** domain (e.g., `https://your-app.vercel.app`) — **never** leave it set to `http://localhost:3000` in production, otherwise email confirmation links fall back to localhost.
+- Add **Redirect URLs** for both production and local development:
+  - `https://your-app.vercel.app/auth/callback`
+  - `https://your-app.vercel.app/auth/callback*`
   - `https://your-app.vercel.app/`
+  - `http://localhost:3000/auth/callback`
+  - `http://localhost:3000/auth/callback*`
+  - `http://localhost:3000/`
+  - *(If using a preview domain, add `https://<your-preview-domain>/auth/callback*` too.)*
 
-Ensure **Email** sign-in provider is enabled.
+In **Authentication → Providers → Email**:
+
+- Ensure **Email** sign-in provider is enabled.
+- Enable **Confirm email** so unverified accounts cannot access protected routes.
 
 ## 4. Environment Variables
 
@@ -48,10 +59,11 @@ Set these variables in `.env` (for local development), AI Studio Secrets, and Ve
 | :--- | :--- | :--- |
 | `VITE_SUPABASE_URL` | Frontend | Your Supabase Project URL |
 | `VITE_SUPABASE_ANON_KEY` | Frontend | Your Supabase public anon key |
+| `VITE_APP_URL` | Frontend (optional) | Public site origin override for email confirmation & password reset redirects |
 | `SUPABASE_URL` | Backend | Your Supabase Project URL |
 | `SUPABASE_ANON_KEY` | Backend | Your Supabase public anon key |
 | `SUPABASE_SERVICE_ROLE_KEY` | Backend only (optional) | Enables sending Auth invites when adding employees. Never prefix with `VITE_`. |
-| `APP_URL` | Backend | Public site URL used for CORS and invite/password-reset redirects |
+| `APP_URL` | Backend | Public site URL used for CORS, email verification, invite, and password-reset redirects |
 
 ## 5. Local Development & Verification
 

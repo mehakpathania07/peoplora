@@ -7,6 +7,7 @@ import { ApiError } from '../lib/errors.ts';
 export interface AuthenticatedContext {
   userId: string;
   email: string;
+  emailVerified: boolean;
   accessToken: string;
   supabase: SupabaseClient;
   employee: Employee | null;
@@ -33,6 +34,136 @@ function extractBearerToken(req: Request): string {
   return token;
 }
 
+export const ROLE_MISMATCH_MESSAGE =
+  'Your account does not have access to this role. Please select your registered role.';
+
+export const FORBIDDEN_EMPLOYEE_SELF_FIELDS = [
+  'role',
+  'company_id',
+  'auth_user_id',
+  'employee_code',
+  'email',
+  'department_id',
+  'designation_id',
+  'location_id',
+  'shift_id',
+  'manager_id',
+  'joining_date',
+  'employment_type',
+  'employment_status',
+] as const;
+
+export function getRoleMismatchMessage(_expectedRole: UserRole): string {
+  return ROLE_MISMATCH_MESSAGE;
+}
+
+/**
+ * Rejects any request that explicitly supplies a company_id in body or query
+ * that differs from the authenticated user's verified database company_id.
+ */
+export function assertNoForbiddenTenantOverride(
+  req: { body?: unknown; query?: Record<string, unknown> },
+  authenticatedCompanyId: string
+): void {
+  const queryCompany =
+    typeof req.query?.company_id === 'string' ? req.query.company_id.trim() : '';
+  if (queryCompany && queryCompany !== authenticatedCompanyId) {
+    throw new ApiError(403, 'You do not have access to another company workspace.', 'TENANT_MISMATCH');
+  }
+  if (req.body && typeof req.body === 'object' && 'company_id' in req.body) {
+    const rawBodyCompany = (req.body as { company_id?: unknown }).company_id;
+    if (
+      rawBodyCompany !== undefined &&
+      rawBodyCompany !== null &&
+      String(rawBodyCompany).trim() !== '' &&
+      String(rawBodyCompany).trim() !== authenticatedCompanyId
+    ) {
+      throw new ApiError(403, 'You do not have access to another company workspace.', 'TENANT_MISMATCH');
+    }
+  }
+}
+
+/**
+ * Explicitly rejects employees attempting to modify role, tenant, or HR-controlled fields.
+ */
+export function assertNoForbiddenSelfUpdateFields(body: unknown): void {
+  if (!body || typeof body !== 'object') return;
+  const record = body as Record<string, unknown>;
+  for (const field of FORBIDDEN_EMPLOYEE_SELF_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(record, field)) {
+      throw new ApiError(
+        403,
+        'Employees cannot modify protected profile fields or account roles.',
+        'FORBIDDEN_FIELD'
+      );
+    }
+  }
+}
+
+/**
+ * Strips private personal contact fields from other employees' records when viewed by a regular employee.
+ */
+export function sanitizeEmployeeForViewer<T extends { id: string }>(
+  record: T,
+  viewerRole: UserRole,
+  viewerEmployeeId: string
+): T {
+  if (viewerRole === 'owner' || viewerRole === 'hr_admin' || record.id === viewerEmployeeId) {
+    return record;
+  }
+  const clone = { ...record } as Record<string, unknown>;
+  delete clone.phone;
+  delete clone.address;
+  delete clone.emergency_contact;
+  delete clone.auth_user_id;
+  return clone as T;
+}
+
+export function assertVerifiedUserAndRole(
+  user: { email_confirmed_at?: string | null; confirmed_at?: string | null },
+  employee: Employee | null,
+  company: Company | null,
+  expectedRole: UserRole
+): { verified: true; workspace_exists: boolean; role: UserRole | null } {
+  const isVerified = Boolean(user.email_confirmed_at || user.confirmed_at);
+  if (!isVerified) {
+    throw new ApiError(
+      403,
+      'Please verify your email address before signing in.',
+      'EMAIL_NOT_VERIFIED'
+    );
+  }
+
+  if (!employee || !company) {
+    if (expectedRole !== 'owner') {
+      throw new ApiError(403, ROLE_MISMATCH_MESSAGE, 'WORKSPACE_REQUIRED');
+    }
+    return {
+      verified: true,
+      workspace_exists: false,
+      role: null,
+    };
+  }
+
+  if (employee.employment_status !== 'active') {
+    throw new ApiError(
+      403,
+      'Your employee account is inactive. Please contact HR.',
+      'ACCOUNT_INACTIVE'
+    );
+  }
+
+  if (employee.role !== expectedRole) {
+    throw new ApiError(403, ROLE_MISMATCH_MESSAGE, 'ROLE_MISMATCH');
+  }
+
+  return {
+    verified: true,
+    workspace_exists: true,
+    role: employee.role,
+  };
+}
+
 export async function requireSupabaseUser(req: Request, _res: Response, next: NextFunction): Promise<void> {
   try {
     const token = extractBearerToken(req);
@@ -41,6 +172,15 @@ export async function requireSupabaseUser(req: Request, _res: Response, next: Ne
 
     if (error || !data.user) {
       throw new ApiError(401, 'Your session has expired or is invalid. Please sign in again.', 'INVALID_SESSION');
+    }
+
+    const emailVerified = Boolean(data.user.email_confirmed_at || data.user.confirmed_at);
+    if (!emailVerified) {
+      throw new ApiError(
+        403,
+        'Please verify your email address before accessing your workspace.',
+        'EMAIL_NOT_VERIFIED'
+      );
     }
 
     const userClient = createUserSupabaseClient(token);
@@ -72,6 +212,7 @@ export async function requireSupabaseUser(req: Request, _res: Response, next: Ne
     req.auth = {
       userId: data.user.id,
       email: (data.user.email || '').toLowerCase(),
+      emailVerified,
       accessToken: token,
       supabase: userClient,
       employee: (employeeRow as Employee | null) ?? null,
@@ -87,6 +228,10 @@ export async function requireSupabaseUser(req: Request, _res: Response, next: Ne
 export function requireWorkspaceMember(req: Request, _res: Response, next: NextFunction): void {
   if (!req.auth) {
     next(new ApiError(401, 'Authentication required.', 'UNAUTHORIZED'));
+    return;
+  }
+  if (!req.auth.emailVerified) {
+    next(new ApiError(403, 'Please verify your email address before accessing your workspace.', 'EMAIL_NOT_VERIFIED'));
     return;
   }
   if (!req.auth.employee || !req.auth.company) {

@@ -1,5 +1,10 @@
 import { Router } from 'express';
-import { getServerEnv, isSupabaseInviteConfigured, isSupabaseServerConfigured } from '../lib/env.ts';
+import {
+  getCanonicalAppUrl,
+  getServerEnv,
+  isSupabaseInviteConfigured,
+  isSupabaseServerConfigured,
+} from '../lib/env.ts';
 
 const router = Router();
 
@@ -9,6 +14,7 @@ router.get('/config/status', (_req, res) => {
   res.json({
     supabaseConfigured: configured,
     inviteEnabled: isSupabaseInviteConfigured(),
+    appUrl: getCanonicalAppUrl(env),
     // Expose only public browser config (never service_role secret) so client works seamlessly
     // whether variables were set with or without the VITE_ prefix.
     supabaseUrl: configured ? env.SUPABASE_URL : '',

@@ -6,7 +6,9 @@ import { ToastProvider } from './components/ui/toast.tsx';
 import { ThemePullCord } from './components/ThemePullCord.tsx';
 import { AppShell } from './components/layout/AppShell.tsx';
 import { AuthPage, type AuthMode } from './pages/AuthPage.tsx';
+import { AuthCallbackPage } from './pages/AuthCallbackPage.tsx';
 import { AboutPage } from './pages/AboutPage.tsx';
+import { INITIAL_CALLBACK_URL, parseAuthCallbackParams } from './lib/authRedirect.ts';
 import { TermsPage } from './pages/TermsPage.tsx';
 import { PrivacyPage } from './pages/PrivacyPage.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
@@ -43,6 +45,10 @@ const APP_ROUTES: AppRoute['key'][] = [
 
 function readInitialSnapshot(): HistorySnapshot {
   const path = typeof window !== 'undefined' ? window.location.pathname : '/';
+  const callbackParams = parseAuthCallbackParams(INITIAL_CALLBACK_URL);
+  if (callbackParams.isCallbackPath || callbackParams.hasAuthParams) {
+    return { route: 'dashboard', publicRoute: 'auth-callback', overlay: null };
+  }
   if (path === '/about') return { route: 'dashboard', publicRoute: 'about', overlay: null };
   if (path === '/terms') return { route: 'dashboard', publicRoute: 'terms', overlay: null };
   if (path === '/privacy') return { route: 'dashboard', publicRoute: 'privacy', overlay: null };
@@ -61,18 +67,20 @@ function pathForState(isAuthed: boolean, route: AppRoute['key'], publicRoute: Pu
   if (overlay === 'terms') return '/terms';
   if (overlay === 'privacy') return '/privacy';
   if (!isAuthed) {
+    if (publicRoute === 'auth-callback') return '/auth/callback';
     if (publicRoute === 'about') return '/about';
     if (publicRoute === 'terms') return '/terms';
     if (publicRoute === 'privacy') return '/privacy';
     if (publicRoute === 'signup') return '/signup';
     if (publicRoute === 'forgot') return '/forgot-password';
+    if (publicRoute === 'reset') return '/reset-password';
     return '/login';
   }
   return route === 'dashboard' ? '/' : `/${route}`;
 }
 
 function PeoploraApp() {
-  const { user, workspaceExists, profileError, role, company, loading, isPasswordRecovery, refreshProfile, signOut } = useAuth();
+  const { user, workspaceExists, profileError, role, company, loading, isPasswordRecovery, refreshProfile, signOut, clearPasswordRecovery } = useAuth();
   const initial = React.useMemo(() => readInitialSnapshot(), []);
 
   const [route, setRoute] = React.useState<AppRoute['key']>(initial.route);
@@ -134,6 +142,7 @@ function PeoploraApp() {
   }, [role, route]);
 
   React.useEffect(() => {
+    if (publicRoute === 'auth-callback') return;
     if (isPasswordRecovery) {
       setPublicRoute('reset');
     } else if (user && !workspaceExists && publicRoute !== 'about' && publicRoute !== 'terms' && publicRoute !== 'privacy') {
@@ -249,6 +258,21 @@ function PeoploraApp() {
           </div>
         </Card>
       </div>
+    );
+  } else if (!isAuthedWorkspace && publicRoute === 'auth-callback') {
+    viewKey = 'auth-callback';
+    content = (
+      <AuthCallbackPage
+        onGoToSignIn={() => {
+          clearPasswordRecovery();
+          setPublicRoute('login');
+          pushHistory({ route, publicRoute: 'login', overlay: null }, false);
+        }}
+        onGoToPasswordReset={() => {
+          setPublicRoute('reset');
+          pushHistory({ route, publicRoute: 'reset', overlay: null }, false);
+        }}
+      />
     );
   } else if (!isAuthedWorkspace) {
     viewKey = 'auth';
