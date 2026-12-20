@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { calculateInclusiveDays, createId } from '../server/lib/ids.ts';
+import { calculateInclusiveDays, createId, createWorkspaceSlug } from '../server/lib/ids.ts';
 import { ApiError, mapDatabaseError } from '../server/lib/errors.ts';
 import { buildServerAuthRedirectUrl, getCanonicalAppUrl } from '../server/lib/env.ts';
 import {
   assertNoForbiddenSelfUpdateFields,
   assertNoForbiddenTenantOverride,
   assertVerifiedUserAndRole,
+  normalizeStoredRole,
   requireRole,
   requireWorkspaceMember,
   ROLE_MISMATCH_MESSAGE,
@@ -90,6 +91,49 @@ test('createId generates prefixed unique identifiers', () => {
   assert.notEqual(a, b);
 });
 
+test('createWorkspaceSlug generates unique URL-safe slugs for any company name', () => {
+  const randomSuffix = Math.floor(100000 + Math.random() * 900000);
+  const arbitraryName = `NovaOrbit Labs ${randomSuffix} Pvt. Ltd.`;
+  const slugA = createWorkspaceSlug(arbitraryName);
+  const slugB = createWorkspaceSlug(arbitraryName);
+  assert.match(slugA, /^novaorbit-labs-\d{6}-pvt-ltd-[0-9a-f]{6}$/);
+  assert.notEqual(slugA, slugB);
+
+  const symbolSlug = createWorkspaceSlug('!!!');
+  assert.match(symbolSlug, /^workspace-[0-9a-f]{6}$/);
+});
+
+test('normalizeStoredRole maps pre-0009 owner rows cleanly to company_owner', () => {
+  assert.equal(normalizeStoredRole('company_owner'), 'company_owner');
+  assert.equal(normalizeStoredRole('owner'), 'company_owner');
+  assert.equal(normalizeStoredRole('hr_admin'), 'hr_admin');
+  assert.equal(normalizeStoredRole('employee'), 'employee');
+  assert.equal(normalizeStoredRole('unknown_value'), 'employee');
+});
+
+test('mapDatabaseError maps safe P0001 workspace exceptions cleanly', () => {
+  const dup = mapDatabaseError(
+    { code: 'P0001', message: 'WORKSPACE_EXISTS: An employee workspace profile already exists for this account.' },
+    'Fallback'
+  );
+  assert.equal(dup.statusCode, 409);
+  assert.equal(dup.code, 'WORKSPACE_EXISTS');
+
+  const unverified = mapDatabaseError(
+    { code: 'P0001', message: 'Please verify your email address before creating a company workspace.' },
+    'Fallback'
+  );
+  assert.equal(unverified.statusCode, 403);
+  assert.equal(unverified.code, 'EMAIL_NOT_VERIFIED');
+
+  const internal = mapDatabaseError(
+    { code: 'P0001', message: 'internal debug secret table info' },
+    'Safe fallback message.'
+  );
+  assert.equal(internal.statusCode, 400);
+  assert.equal(internal.message, 'Safe fallback message.');
+});
+
 test('calculateInclusiveDays computes inclusive calendar days and rejects invalid ranges', () => {
   assert.equal(calculateInclusiveDays('2026-12-01', '2026-12-01'), 1);
   assert.equal(calculateInclusiveDays('2026-12-01', '2026-12-05'), 5);
@@ -102,6 +146,7 @@ test('formatINR formats Indian rupee currency strings cleanly', () => {
 });
 
 test('roleLabel returns exact human-readable labels for the 3 roles', () => {
+  assert.equal(roleLabel('company_owner'), 'Company Owner');
   assert.equal(roleLabel('owner'), 'Company Owner');
   assert.equal(roleLabel('hr_admin'), 'HR / Admin');
   assert.equal(roleLabel('employee'), 'Employee');
@@ -111,7 +156,7 @@ test('full 3x3 role impersonation matrix, email verification, and session refres
   const company = makeCompany();
   const verifiedUser = { email_confirmed_at: '2026-12-01T10:00:00Z' };
   const unverifiedUser = { email_confirmed_at: null, confirmed_at: null };
-  const roles: UserRole[] = ['owner', 'hr_admin', 'employee'];
+  const roles: UserRole[] = ['company_owner', 'hr_admin', 'employee'];
 
   // Scenarios 1–7: Exhaustive 3x3 role matrix
   for (const actualRole of roles) {
@@ -146,7 +191,13 @@ test('full 3x3 role impersonation matrix, email verification, and session refres
 
   // Scenario 12: Unverified email attempting protected access
   assert.throws(
-    () => assertVerifiedUserAndRole(unverifiedUser, makeEmployee('owner'), company, 'owner'),
+    () =>
+      assertVerifiedUserAndRole(
+        unverifiedUser,
+        makeEmployee('company_owner'),
+        company,
+        'company_owner'
+      ),
     (err: unknown) =>
       err instanceof ApiError && err.statusCode === 403 && err.code === 'EMAIL_NOT_VERIFIED'
   );
@@ -157,7 +208,7 @@ test('full 3x3 role impersonation matrix, email verification, and session refres
       emailVerified: false,
       accessToken: 'tok',
       supabase: {} as never,
-      employee: makeEmployee('owner'),
+      employee: makeEmployee('company_owner'),
       company,
     },
   });
@@ -181,10 +232,10 @@ test('full 3x3 role impersonation matrix, email verification, and session refres
   // Scenario 13: Session refresh after DB role demotion or deactivation rejects stale privilege
   const demotedEmployee = makeEmployee('employee');
   assert.throws(
-    () => assertVerifiedUserAndRole(verifiedUser, demotedEmployee, company, 'owner'),
+    () => assertVerifiedUserAndRole(verifiedUser, demotedEmployee, company, 'company_owner'),
     (err: unknown) => err instanceof ApiError && err.statusCode === 403
   );
-  const ownerOnlyErr = runMiddleware(requireRole('owner'), {
+  const ownerOnlyErr = runMiddleware(requireRole('company_owner'), {
     auth: {
       userId: 'usr_1',
       email: 'u@test.in',
@@ -199,7 +250,7 @@ test('full 3x3 role impersonation matrix, email verification, and session refres
   assert.equal(ownerOnlyErr.statusCode, 403);
 
   // HR/Admin cannot invoke Owner-only middleware
-  const hrOwnerErr = runMiddleware(requireRole('owner'), {
+  const hrOwnerErr = runMiddleware(requireRole('company_owner'), {
     auth: {
       userId: 'usr_hr',
       email: 'hr@test.in',
@@ -213,8 +264,22 @@ test('full 3x3 role impersonation matrix, email verification, and session refres
   assert.ok(hrOwnerErr instanceof ApiError);
   assert.equal(hrOwnerErr.statusCode, 403);
 
-  // First-company-owner onboarding without existing employee record -> allowed only for owner
-  const onboardingOwner = assertVerifiedUserAndRole(verifiedUser, null, null, 'owner');
+  // Pre-0009 DB role 'owner' matches selected 'company_owner' seamlessly
+  const legacyOwnerRow = { ...makeEmployee('company_owner'), role: 'owner' as unknown as UserRole };
+  const legacyOwnerResult = assertVerifiedUserAndRole(
+    verifiedUser,
+    legacyOwnerRow,
+    company,
+    'company_owner'
+  );
+  assert.deepEqual(legacyOwnerResult, {
+    verified: true,
+    workspace_exists: true,
+    role: 'company_owner',
+  });
+
+  // First-company-owner onboarding without existing employee record -> allowed only for company_owner
+  const onboardingOwner = assertVerifiedUserAndRole(verifiedUser, null, null, 'company_owner');
   assert.deepEqual(onboardingOwner, { verified: true, workspace_exists: false, role: null });
   for (const nonOwnerRole of ['employee', 'hr_admin'] as const) {
     assert.throws(
@@ -249,7 +314,7 @@ test('tenant override, forged role, self-role-change, and colleague PII guards e
     assertNoForbiddenSelfUpdateFields({ phone: '+91 90000 00000', address: 'New Address' })
   );
   for (const payload of [
-    { role: 'owner' },
+    { role: 'company_owner' },
     { role: 'hr_admin' },
     { company_id: 'cmp_other' },
     { auth_user_id: 'usr_other' },

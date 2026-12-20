@@ -56,6 +56,7 @@ export function formatMonthYear(month: number, year: number): string {
 
 export function roleLabel(role: string): string {
   switch (role) {
+    case 'company_owner':
     case 'owner':
       return 'Company Owner';
     case 'hr_admin':

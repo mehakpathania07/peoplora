@@ -23,6 +23,7 @@ import { IOS_EASE } from './lib/motion.ts';
 import { ErrorBoundary } from './components/ui/error-boundary.tsx';
 import { Button } from './components/ui/button.tsx';
 import { Card } from './components/ui/card.tsx';
+import { PWAStatusBanner } from './components/PWAStatusBanner.tsx';
 
 type InfoOverlay = 'about' | 'terms' | 'privacy' | null;
 
@@ -125,7 +126,7 @@ function PeoploraApp() {
   React.useEffect(() => {
     if (isAuthedWorkspace && !prevAuthedRef.current) {
       const target: AppRoute['key'] =
-        (role === 'owner' || role === 'hr_admin') && company && !company.setup_completed
+        (role === 'company_owner' || role === 'hr_admin') && company && !company.setup_completed
           ? 'setup'
           : 'dashboard';
       setRoute(target);
@@ -345,6 +346,7 @@ function PeoploraApp() {
   return (
     <>
       <ThemePullCord />
+      <PWAStatusBanner />
       <AnimatePresence mode="wait">
         <motion.div
           key={viewKey}

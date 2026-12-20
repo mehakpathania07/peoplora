@@ -303,13 +303,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         if (expectedRole) {
           try {
-            await apiFetch<{ verified: boolean; workspace_exists: boolean; role: UserRole | null }>(
-              '/api/auth/verify-role',
-              {
-                method: 'POST',
-                body: JSON.stringify({ expected_role: expectedRole }),
+            const verifyResult = await apiFetch<{
+              verified: boolean;
+              workspace_exists: boolean;
+              role: UserRole | null;
+            }>('/api/auth/verify-role', {
+              method: 'POST',
+              body: JSON.stringify({ expected_role: expectedRole }),
+            });
+
+            // If a newly verified Company Owner signs in before their workspace was created
+            // (e.g., confirmed email on another device), automatically create it from their draft.
+            if (expectedRole === 'company_owner' && !verifyResult.workspace_exists) {
+              const meta = data.user?.user_metadata as
+                | {
+                    full_name?: string;
+                    company_draft?: {
+                      company_name?: string;
+                      company_email?: string;
+                      industry?: string;
+                      company_size?: string;
+                      country?: string;
+                      timezone?: string;
+                    } | null;
+                  }
+                | undefined;
+              const draft = meta?.company_draft;
+              if (draft?.company_name && draft.company_name.trim().length >= 2) {
+                await apiFetch('/api/workspace/register', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    company_name: draft.company_name.trim(),
+                    company_email: (draft.company_email || data.user?.email || '').trim(),
+                    industry: draft.industry || '',
+                    company_size: draft.company_size || '20-50',
+                    country: draft.country || 'India',
+                    timezone: draft.timezone || 'Asia/Kolkata',
+                    owner_name: (
+                      meta?.full_name ||
+                      data.user?.email?.split('@')[0] ||
+                      'Owner'
+                    ).trim(),
+                  }),
+                }).catch(() => undefined);
               }
-            );
+            }
           } catch (verifyErr) {
             await client.auth.signOut().catch(() => undefined);
             clearAuthState();
@@ -353,6 +391,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         },
       });
       if (error) throw new Error(error.message);
+
+      // Supabase returns a user with empty identities when email confirmation is enabled
+      // and the email is already registered (anti-enumeration behavior).
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        throw new Error(
+          'An account with this email already exists. Please sign in or reset your password.'
+        );
+      }
 
       if (data.session && isUserEmailConfirmed(data.user)) {
         await apiFetch('/api/consents', {

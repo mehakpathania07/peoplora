@@ -40,7 +40,7 @@ const createEmployeeSchema = z.object({
   full_name: z.string().trim().min(2).max(120),
   email: z.string().trim().email(),
   phone: z.string().trim().max(30).optional().default(''),
-  role: z.enum(['owner', 'hr_admin', 'employee']).default('employee'),
+  role: z.enum(['company_owner', 'hr_admin', 'employee']).default('employee'),
   department_id: z.string().trim().nullable().optional().default(null),
   designation_id: z.string().trim().nullable().optional().default(null),
   location_id: z.string().trim().nullable().optional().default(null),
@@ -172,7 +172,7 @@ router.post(
   '/employees',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company, employee: actor } = req.auth!;
     assertNoForbiddenTenantOverride(req, company!.id);
@@ -181,7 +181,7 @@ router.post(
     }
     const input = createEmployeeSchema.parse(req.body);
 
-    if (input.role !== 'employee' && actor!.role !== 'owner') {
+    if (input.role !== 'employee' && actor!.role !== 'company_owner') {
       throw new ApiError(403, 'Only Company Owner can assign Owner or HR/Admin roles.', 'FORBIDDEN');
     }
 
@@ -313,7 +313,7 @@ router.patch(
   asyncHandler(async (req, res) => {
     const { supabase, company, employee: actor } = req.auth!;
     const targetId = req.params.id;
-    const isHrOrOwner = actor!.role === 'owner' || actor!.role === 'hr_admin';
+    const isHrOrOwner = actor!.role === 'company_owner' || actor!.role === 'hr_admin';
 
     if (!isHrOrOwner && targetId !== actor!.id) {
       throw new ApiError(403, 'You can only update your own contact details.', 'FORBIDDEN');
@@ -337,16 +337,19 @@ router.patch(
     }
     if (isHrOrOwner) {
       const parsed = hrUpdateEmployeeSchema.parse(req.body);
-      if (parsed.role && parsed.role !== existing.role && actor!.role !== 'owner') {
+      if (parsed.role && parsed.role !== existing.role && actor!.role !== 'company_owner') {
         throw new ApiError(403, 'Only Company Owner can change user roles.', 'FORBIDDEN');
       }
       if (targetId === actor!.id && parsed.role && parsed.role !== existing.role) {
         throw new ApiError(403, 'You cannot change your own role.', 'SELF_ROLE_CHANGE');
       }
-      if (existing.role === 'owner' && actor!.role !== 'owner') {
+      if (
+        (existing.role === 'company_owner' || existing.role === 'owner') &&
+        actor!.role !== 'company_owner'
+      ) {
         throw new ApiError(403, 'Only Company Owner can modify the Owner profile.', 'FORBIDDEN');
       }
-      if (existing.role === 'hr_admin' && targetId !== actor!.id && actor!.role !== 'owner') {
+      if (existing.role === 'hr_admin' && targetId !== actor!.id && actor!.role !== 'company_owner') {
         throw new ApiError(403, 'Only Company Owner can modify another HR/Admin profile.', 'FORBIDDEN');
       }
       await Promise.all([
@@ -397,7 +400,7 @@ router.patch(
   '/employees/:id/status',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company, employee: actor } = req.auth!;
     const targetId = req.params.id;
@@ -417,7 +420,10 @@ router.patch(
       .single();
 
     if (!existing) throw new ApiError(404, 'Employee not found.', 'NOT_FOUND');
-    if ((existing.role === 'owner' || existing.role === 'hr_admin') && actor!.role !== 'owner') {
+    if (
+      (existing.role === 'company_owner' || existing.role === 'owner' || existing.role === 'hr_admin') &&
+      actor!.role !== 'company_owner'
+    ) {
       throw new ApiError(403, 'Only Company Owner can change Owner or HR/Admin status.', 'FORBIDDEN');
     }
 

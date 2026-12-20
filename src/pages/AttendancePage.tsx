@@ -14,7 +14,7 @@ import { useToast } from '../components/ui/toast.tsx';
 export function AttendancePage() {
   const { company, role } = useAuth();
   const { showSuccess, showError } = useToast();
-  const isHrOrOwner = role === 'owner' || role === 'hr_admin';
+  const isHrOrOwner = role === 'company_owner' || role === 'hr_admin';
 
   const currentMonth = todayIsoDate().slice(0, 7);
   const [scope, setScope] = React.useState<'me' | 'company'>('me');

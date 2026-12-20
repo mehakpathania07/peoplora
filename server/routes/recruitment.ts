@@ -61,7 +61,7 @@ router.use(
   '/recruitment',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   (req, _res, next) => {
     try {
       assertNoForbiddenTenantOverride(req, req.auth!.company!.id);

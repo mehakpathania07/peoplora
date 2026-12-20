@@ -14,7 +14,7 @@ import { useToast } from '../components/ui/toast.tsx';
 export function LeavesPage() {
   const { role, employee } = useAuth();
   const { showSuccess, showError } = useToast();
-  const isHrOrOwner = role === 'owner' || role === 'hr_admin';
+  const isHrOrOwner = role === 'company_owner' || role === 'hr_admin';
 
   const [leaveTypes, setLeaveTypes] = React.useState<LeaveType[]>([]);
   const [balances, setBalances] = React.useState<LeaveBalance[]>([]);

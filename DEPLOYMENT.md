@@ -22,6 +22,7 @@ Open **SQL Editor** in your Supabase dashboard and run each migration file in ex
 6. `supabase/migrations/0006_schema_enhancements.sql`
 7. `supabase/migrations/0007_security_hardening.sql`
 8. `supabase/migrations/0008_auth_and_rls_audit_hardening.sql`
+9. `supabase/migrations/0009_workspace_registration_and_company_owner.sql`
 
 Alternatively, with the Supabase CLI installed locally:
 

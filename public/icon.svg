@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="PEOPLORA">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#29101F" />
+      <stop offset="55%" stop-color="#190B17" />
+      <stop offset="100%" stop-color="#100B13" />
+    </linearGradient>
+    <radialGradient id="glowPink" cx="22%" cy="18%" r="58%">
+      <stop offset="0%" stop-color="#FF2D95" stop-opacity="0.42" />
+      <stop offset="100%" stop-color="#FF2D95" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glowBlue" cx="85%" cy="88%" r="55%">
+      <stop offset="0%" stop-color="#007BA7" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#007BA7" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="mono" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="65%" stop-color="#F6F1F3" />
+      <stop offset="100%" stop-color="#F2C9D8" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF59AC" />
+      <stop offset="100%" stop-color="#FF2D95" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed rounded background -->
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect width="512" height="512" rx="112" fill="url(#glowPink)" />
+  <rect width="512" height="512" rx="112" fill="url(#glowBlue)" />
+  <rect x="10" y="10" width="492" height="492" rx="102" fill="none" stroke="#F2C9D8" stroke-opacity="0.18" stroke-width="4" />
+
+  <!-- Geometric P monogram (pure vector paths, zero font dependency) -->
+  <!-- Vertical stem -->
+  <rect x="150" y="114" width="66" height="284" rx="33" fill="url(#mono)" />
+  <!-- Upper loop outer -->
+  <path
+    d="M183 114 H284 C346.96 114 398 165.04 398 228 C398 290.96 346.96 342 284 342 H216 V276 H280 C306.51 276 328 254.51 328 228 C328 201.49 306.51 180 280 180 H183 Z"
+    fill="url(#mono)"
+  />
+  <!-- Brand magenta pulse node representing People. Purpose. Progress. -->
+  <circle cx="348" cy="364" r="32" fill="url(#accent)" />
+  <circle cx="348" cy="364" r="11" fill="#FFFFFF" fill-opacity="0.92" />
+</svg>

@@ -4,6 +4,18 @@ export function createId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(8).toString('hex')}`;
 }
 
+export function createWorkspaceSlug(companyName: string): string {
+  const base = companyName
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  const safeBase = base || 'workspace';
+  const suffix = crypto.randomBytes(3).toString('hex');
+  return `${safeBase}-${suffix}`;
+}
+
 export function getTodayIsoDate(timezone = 'Asia/Kolkata'): string {
   try {
     const formatter = new Intl.DateTimeFormat('en-CA', {

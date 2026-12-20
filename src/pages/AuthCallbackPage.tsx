@@ -76,7 +76,20 @@ export function AuthCallbackPage({
         let verifiedUser: {
           email?: string | null;
           email_confirmed_at?: string | null;
-          user_metadata?: { terms_version?: string; privacy_version?: string; consented_at?: string };
+          user_metadata?: {
+            full_name?: string;
+            terms_version?: string;
+            privacy_version?: string;
+            consented_at?: string;
+            company_draft?: {
+              company_name?: string;
+              company_email?: string;
+              industry?: string;
+              company_size?: string;
+              country?: string;
+              timezone?: string;
+            } | null;
+          };
         } | null = null;
 
         if (params.tokenHash && params.type) {
@@ -150,14 +163,47 @@ export function AuthCallbackPage({
           }).catch(() => undefined);
         }
 
+        // Automatically create the new company workspace from the signup draft (idempotent)
+        let workspaceNote = '';
+        const draft = meta?.company_draft;
         const confirmedEmail = verifiedUser.email || '';
+        if (draft?.company_name && draft.company_name.trim().length >= 2) {
+          try {
+            const me = await apiFetch<{ workspace_exists: boolean }>('/api/auth/me');
+            if (!me.workspace_exists) {
+              await apiFetch('/api/workspace/register', {
+                method: 'POST',
+                body: JSON.stringify({
+                  company_name: draft.company_name.trim(),
+                  company_email: (draft.company_email || confirmedEmail).trim(),
+                  industry: draft.industry || '',
+                  company_size: draft.company_size || '20-50',
+                  country: draft.country || 'India',
+                  timezone: draft.timezone || 'Asia/Kolkata',
+                  owner_name: (meta?.full_name || confirmedEmail.split('@')[0] || 'Owner').trim(),
+                }),
+              });
+            }
+            workspaceNote = ` Your workspace "${draft.company_name.trim()}" is ready—sign in as Company Owner to get started.`;
+          } catch (regErr) {
+            const errMsg = regErr instanceof Error ? regErr.message.toLowerCase() : '';
+            if (errMsg.includes('already belongs') || errMsg.includes('workspace_exists')) {
+              workspaceNote = ` Your workspace "${draft.company_name.trim()}" is ready—sign in as Company Owner to get started.`;
+            } else {
+              workspaceNote = ' Sign in as Company Owner to finish creating your workspace.';
+            }
+          }
+        }
+
         // Sign out the temporary confirmation session so the user signs in explicitly with their role
         await client.auth.signOut().catch(() => undefined);
         setCallbackProcessing(false);
         setVerifiedEmail(confirmedEmail);
         setStatus('success');
         setMessage(
-          'Your email address has been verified successfully. You can now sign in to your PEOPLORA workspace.'
+          workspaceNote
+            ? `Your email address has been verified successfully.${workspaceNote}`
+            : 'Your email address has been verified successfully. You can now sign in to your PEOPLORA workspace.'
         );
       } catch (err) {
         clearAuthCallbackUrl('/auth/callback');

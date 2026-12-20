@@ -75,8 +75,8 @@ const emptyForm = {
 export function EmployeesPage() {
   const { role: myRole, employee: me, inviteEnabled } = useAuth();
   const { showSuccess, showError } = useToast();
-  const isHrOrOwner = myRole === 'owner' || myRole === 'hr_admin';
-  const isOwner = myRole === 'owner';
+  const isHrOrOwner = myRole === 'company_owner' || myRole === 'hr_admin';
+  const isOwner = myRole === 'company_owner';
 
   const [employees, setEmployees] = React.useState<Employee[]>([]);
   const [catalog, setCatalog] = React.useState<WorkspaceCatalog>({
@@ -416,7 +416,7 @@ export function EmployeesPage() {
                             <Pencil className="h-4 w-4" />
                           </button>
                         )}
-                        {isHrOrOwner && emp.id !== me?.id && (emp.role !== 'owner' || isOwner) && (
+                        {isHrOrOwner && emp.id !== me?.id && (emp.role !== 'company_owner' || isOwner) && (
                           <button
                             type="button"
                             onClick={() => handleToggleStatus(emp)}
@@ -613,12 +613,12 @@ export function EmployeesPage() {
                   <Select
                     id="emp-role"
                     value={form.role}
-                    disabled={!isOwner && editing?.role === 'owner'}
+                    disabled={!isOwner && editing?.role === 'company_owner'}
                     onChange={(e) => setForm({ ...form, role: e.target.value as UserRole })}
                   >
                     <option value="employee">Employee</option>
                     {isOwner && <option value="hr_admin">HR / Admin</option>}
-                    {isOwner && <option value="owner">Company Owner</option>}
+                    {isOwner && <option value="company_owner">Company Owner</option>}
                   </Select>
                 </div>
               </div>

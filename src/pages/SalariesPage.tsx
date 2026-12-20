@@ -20,7 +20,7 @@ const MONTHS = [
 export function SalariesPage() {
   const { company, role } = useAuth();
   const { showSuccess, showError } = useToast();
-  const isHrOrOwner = role === 'owner' || role === 'hr_admin';
+  const isHrOrOwner = role === 'company_owner' || role === 'hr_admin';
 
   const now = new Date();
   const [monthFilter, setMonthFilter] = React.useState('all');

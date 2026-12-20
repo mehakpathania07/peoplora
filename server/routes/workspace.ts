@@ -1,25 +1,27 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, ApiError, mapDatabaseError } from '../lib/errors.ts';
-import { createId } from '../lib/ids.ts';
+import { createId, createWorkspaceSlug } from '../lib/ids.ts';
 import {
   assertNoForbiddenTenantOverride,
   assertVerifiedUserAndRole,
+  normalizeStoredRole,
   requireRole,
   requireSupabaseUser,
   requireWorkspaceMember,
 } from '../middleware/auth.ts';
+import type { Company, Employee } from '../../src/types/index.ts';
 
 const router = Router();
 
 const registerSchema = z.object({
-  company_name: z.string().trim().min(2).max(160),
-  company_email: z.string().trim().email(),
+  company_name: z.string().trim().min(2, 'Company name must be at least 2 characters.').max(160),
+  company_email: z.string().trim().email('Please enter a valid company email address.'),
   industry: z.string().trim().max(100).optional().default(''),
   company_size: z.enum(['1-19', '20-50', '51-150', '151-300', '301-500', '500+']).default('20-50'),
-  country: z.string().trim().min(2).max(80).default('India'),
+  country: z.string().trim().min(2, 'Please enter a valid country.').max(80).default('India'),
   timezone: z.string().trim().min(2).max(80).default('Asia/Kolkata'),
-  owner_name: z.string().trim().min(2).max(120),
+  owner_name: z.string().trim().min(2, 'Owner full name must be at least 2 characters.').max(120),
   owner_phone: z.string().trim().max(30).optional().default(''),
 });
 
@@ -36,11 +38,15 @@ const updateCompanySchema = z.object({
 });
 
 // Get authenticated user's profile & workspace status
+// Always resolves company strictly via auth_user_id -> employee -> company_id in DB.
 router.get(
   '/auth/me',
   requireSupabaseUser,
   asyncHandler(async (req, res) => {
     const auth = req.auth!;
+    if (auth.company) {
+      assertNoForbiddenTenantOverride(req, auth.company.id);
+    }
     if (auth.employee && auth.employee.employment_status !== 'active') {
       throw new ApiError(
         403,
@@ -62,7 +68,7 @@ router.get(
 );
 
 const verifyRoleSchema = z.object({
-  expected_role: z.enum(['owner', 'hr_admin', 'employee']),
+  expected_role: z.enum(['company_owner', 'hr_admin', 'employee']),
 });
 
 // Verify that the selected sign-in role matches the authenticated user's actual DB role.
@@ -86,6 +92,8 @@ router.post(
 );
 
 // Atomic Company Workspace Registration via PostgreSQL RPC
+// Never requires the company name to already exist; always creates a new unique
+// company ID, workspace slug, and company_owner profile linked via auth_user_id.
 router.post(
   '/workspace/register',
   requireSupabaseUser,
@@ -96,10 +104,16 @@ router.post(
     }
     if (req.body && typeof req.body === 'object') {
       const raw = req.body as Record<string, unknown>;
-      if ('role' in raw || 'company_id' in raw || 'auth_user_id' in raw) {
+      if (
+        'role' in raw ||
+        'company_id' in raw ||
+        'auth_user_id' in raw ||
+        'employee_id' in raw ||
+        'slug' in raw
+      ) {
         throw new ApiError(
           403,
-          'Role, company ID, and account ID cannot be supplied during registration.',
+          'Role, company ID, employee ID, slug, and account ID cannot be supplied during registration.',
           'FORBIDDEN_FIELD'
         );
       }
@@ -108,30 +122,69 @@ router.post(
     const input = registerSchema.parse(req.body);
     const companyId = createId('cmp');
     const employeeId = createId('emp');
+    const workspaceSlug = createWorkspaceSlug(input.company_name);
 
-    const { error: rpcError } = await auth.supabase.rpc('register_company_workspace', {
+    const baseParams = {
       p_company_id: companyId,
       p_employee_id: employeeId,
       p_company_name: input.company_name,
-      p_company_email: input.company_email,
+      p_company_email: input.company_email.toLowerCase(),
       p_industry: input.industry,
       p_company_size: input.company_size,
       p_country: input.country,
       p_timezone: input.timezone,
       p_owner_name: input.owner_name,
       p_owner_phone: input.owner_phone,
+    };
+
+    // Call the migration-0009 11-arg atomic RPC (includes p_slug).
+    let { data: rpcData, error: rpcError } = await auth.supabase.rpc('register_company_workspace', {
+      ...baseParams,
+      p_slug: workspaceSlug,
     });
+
+    // Safe backwards compatibility when live DB is still on migration 0002–0008 (10-arg RPC)
+    const isSignatureMismatch =
+      rpcError &&
+      (rpcError.code === 'PGRST202' ||
+        (rpcError.message || '').toLowerCase().includes('could not find the function'));
+
+    if (isSignatureMismatch) {
+      const fallback = await auth.supabase.rpc('register_company_workspace', baseParams);
+      rpcData = fallback.data;
+      rpcError = fallback.error;
+    }
 
     if (rpcError) {
       throw mapDatabaseError(rpcError, 'Failed to register company workspace.');
     }
 
-    const [{ data: company }, { data: employee }] = await Promise.all([
-      auth.supabase.from('companies').select('*').eq('id', companyId).single(),
-      auth.supabase.from('employees').select('*').eq('id', employeeId).single(),
-    ]);
+    const [{ data: companyRow, error: cmpFetchErr }, { data: employeeRow, error: empFetchErr }] =
+      await Promise.all([
+        auth.supabase.from('companies').select('*').eq('id', companyId).maybeSingle(),
+        auth.supabase.from('employees').select('*').eq('id', employeeId).maybeSingle(),
+      ]);
 
-    res.status(201).json({ company, employee });
+    if (cmpFetchErr || empFetchErr || !companyRow || !employeeRow) {
+      throw new ApiError(
+        500,
+        'Your workspace was created, but could not be verified immediately. Please sign in again.',
+        'WORKSPACE_VERIFY_FAILED'
+      );
+    }
+
+    const rpcRecord =
+      rpcData && typeof rpcData === 'object' ? (rpcData as { slug?: string }) : null;
+    const company: Company = {
+      ...(companyRow as Company),
+      slug: (companyRow as Company).slug || rpcRecord?.slug || workspaceSlug,
+    };
+    const employee: Employee = {
+      ...(employeeRow as Employee),
+      role: normalizeStoredRole((employeeRow as Employee).role),
+    };
+
+    res.status(201).json({ company, employee, workspace_slug: company.slug });
   })
 );
 
@@ -143,6 +196,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const companyId = company!.id;
+    assertNoForbiddenTenantOverride(req, companyId);
 
     const [departmentsRes, designationsRes, locationsRes, shiftsRes, leaveTypesRes, holidaysRes] =
       await Promise.all([
@@ -171,7 +225,7 @@ router.patch(
   '/workspace',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner'),
+  requireRole('company_owner'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     assertNoForbiddenTenantOverride(req, company!.id);
@@ -213,7 +267,7 @@ router.post(
   '/workspace/departments',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const body = z
@@ -238,7 +292,7 @@ router.delete(
   '/workspace/departments/:id',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const { error } = await supabase
@@ -256,7 +310,7 @@ router.post(
   '/workspace/designations',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const body = z
@@ -298,7 +352,7 @@ router.delete(
   '/workspace/designations/:id',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const { error } = await supabase
@@ -316,7 +370,7 @@ router.post(
   '/workspace/locations',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const body = z
@@ -348,7 +402,7 @@ router.delete(
   '/workspace/locations/:id',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const { error } = await supabase
@@ -366,7 +420,7 @@ router.post(
   '/workspace/shifts',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const body = z
@@ -402,7 +456,7 @@ router.delete(
   '/workspace/shifts/:id',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const { error } = await supabase
@@ -420,7 +474,7 @@ router.get(
   '/audit-logs',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner'),
+  requireRole('company_owner'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const { data, error } = await supabase
@@ -445,7 +499,7 @@ router.post(
   '/workspace/holidays',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const body = z
@@ -472,7 +526,7 @@ router.delete(
   '/workspace/holidays/:id',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const { error } = await supabase
@@ -512,7 +566,7 @@ router.post(
   '/announcements',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company, employee } = req.auth!;
     const body = z
@@ -545,7 +599,7 @@ router.patch(
   '/announcements/:id',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const body = z
@@ -573,7 +627,7 @@ router.delete(
   '/announcements/:id',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company } = req.auth!;
     const { error } = await supabase

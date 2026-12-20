@@ -52,7 +52,7 @@ type PendingDelete = {
 export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
   const { role, refreshProfile } = useAuth();
   const { showSuccess, showError } = useToast();
-  const isOwner = role === 'owner';
+  const isOwner = role === 'company_owner';
 
   const [step, setStep] = React.useState(0);
   const [company, setCompany] = React.useState<Company | null>(null);

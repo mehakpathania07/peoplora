@@ -19,8 +19,8 @@ router.get(
     const companyId = company!.id;
     const today = getTodayIsoDate(company!.timezone || 'Asia/Kolkata');
     const year = Number(today.slice(0, 4));
-    const isHrOrOwner = employee!.role === 'owner' || employee!.role === 'hr_admin';
-    const isOwner = employee!.role === 'owner';
+    const isHrOrOwner = employee!.role === 'company_owner' || employee!.role === 'hr_admin';
+    const isOwner = employee!.role === 'company_owner';
 
     const [
       employeesRes,

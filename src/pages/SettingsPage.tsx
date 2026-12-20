@@ -9,6 +9,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../co
 import { Input, Label, Textarea } from '../components/ui/input.tsx';
 import { ErrorBanner } from '../components/ui/feedback.tsx';
 import { useToast } from '../components/ui/toast.tsx';
+import { usePWAInstall } from '../hooks/usePWAInstall.ts';
+import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 
 interface SettingsPageProps {
   onOpenAbout: () => void;
@@ -20,6 +22,7 @@ export function SettingsPage({ onOpenAbout, onOpenTerms, onOpenPrivacy }: Settin
   const { employee, company, role, updatePassword, refreshProfile, signOut } = useAuth();
   const { theme } = useTheme();
   const { showSuccess, showError } = useToast();
+  const { canInstall } = usePWAInstall();
 
   const [phone, setPhone] = React.useState(employee?.phone || '');
   const [address, setAddress] = React.useState(employee?.address || '');
@@ -277,6 +280,20 @@ export function SettingsPage({ onOpenAbout, onOpenTerms, onOpenPrivacy }: Settin
           </CardContent>
         </Card>
       </div>
+
+      {canInstall && (
+        <Card>
+          <CardHeader>
+            <div>
+              <CardTitle>Install app</CardTitle>
+              <CardDescription>
+                Add PEOPLORA to your device for faster launch and full-screen access. No sensitive HR data is cached offline.
+              </CardDescription>
+            </div>
+            <PWAInstallButton variant="settings" className="shrink-0" />
+          </CardHeader>
+        </Card>
+      )}
 
       {/* Legal & Session */}
       <Card>

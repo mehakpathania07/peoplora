@@ -15,6 +15,7 @@ const migrations = [
   'supabase/migrations/0006_schema_enhancements.sql',
   'supabase/migrations/0007_security_hardening.sql',
   'supabase/migrations/0008_auth_and_rls_audit_hardening.sql',
+  'supabase/migrations/0009_workspace_registration_and_company_owner.sql',
 ];
 
 const envVars = [

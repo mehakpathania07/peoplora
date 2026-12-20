@@ -13,6 +13,8 @@ import { Button } from '../components/ui/button.tsx';
 import { Input, Label, Select } from '../components/ui/input.tsx';
 import { ErrorBanner } from '../components/ui/feedback.tsx';
 import { SetupGuideModal } from '../components/SetupGuideModal.tsx';
+import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
+import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import { getErrorMessage } from '../lib/utils.ts';
 import { PRIVACY_VERSION, TERMS_VERSION } from '../lib/legal.ts';
 import { IOS_EASE, IOS_SPRING } from '../lib/motion.ts';
@@ -29,7 +31,7 @@ interface AuthPageProps {
 }
 
 const ROLE_OPTIONS: Array<{ value: UserRole; label: string }> = [
-  { value: 'owner', label: 'Company Owner' },
+  { value: 'company_owner', label: 'Company Owner' },
   { value: 'hr_admin', label: 'HR / Admin' },
   { value: 'employee', label: 'Employee' },
 ];
@@ -125,9 +127,10 @@ export function AuthPage({
     : controlledMode ?? internalMode;
 
   const [setupOpen, setSetupOpen] = React.useState(false);
+  const { canInstall } = usePWAInstall();
 
   // Sign In role selector (validated strictly by backend against DB role)
-  const [selectedRole, setSelectedRole] = React.useState<UserRole>('owner');
+  const [selectedRole, setSelectedRole] = React.useState<UserRole>('company_owner');
 
   // Shared auth fields
   const [fullName, setFullName] = React.useState('');
@@ -319,16 +322,36 @@ export function AuthPage({
     e.preventDefault();
     setError('');
     setNotice('');
+    const trimmedCompany = companyName.trim();
+    const trimmedEmail = (companyEmail || user?.email || '').trim();
+    const trimmedOwner = ownerName.trim();
+    const trimmedCountry = country.trim();
+    if (trimmedCompany.length < 2) {
+      setError('Please enter a valid company or organisation name (at least 2 characters).');
+      return;
+    }
+    if (!trimmedEmail.includes('@')) {
+      setError('Please enter a valid company email address.');
+      return;
+    }
+    if (trimmedOwner.length < 2) {
+      setError('Please enter the owner full name (at least 2 characters).');
+      return;
+    }
+    if (trimmedCountry.length < 2) {
+      setError('Please enter a valid country.');
+      return;
+    }
     setBusy(true);
     try {
       await registerCompany({
-        company_name: companyName.trim(),
-        company_email: (companyEmail || user?.email || '').trim(),
+        company_name: trimmedCompany,
+        company_email: trimmedEmail,
         industry,
         company_size: companySize,
-        country: country.trim(),
+        country: trimmedCountry,
         timezone,
-        owner_name: ownerName.trim(),
+        owner_name: trimmedOwner,
         owner_phone: ownerPhone.trim(),
       });
       if (onWorkspaceCreated) onWorkspaceCreated();
@@ -427,7 +450,7 @@ export function AuthPage({
                 {needsSetup && (
                   <div className="mb-4 rounded-xl border border-amber-600/25 bg-amber-500/8 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-start justify-between gap-3">
                     <span>
-                      <strong>Setup needed:</strong> Connect Supabase variables and apply migrations <code className="font-mono">0001</code>–<code className="font-mono">0007</code>.
+                      <strong>Setup needed:</strong> Connect Supabase variables and apply migrations <code className="font-mono">0001</code>–<code className="font-mono">0009</code>.
                     </span>
                     <button
                       type="button"
@@ -652,11 +675,11 @@ export function AuthPage({
                       </p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <Label htmlFor="su-cname">Company name</Label>
+                          <Label htmlFor="su-cname">Company / organisation name</Label>
                           <Input
                             id="su-cname"
                             required
-                            placeholder="Company legal name"
+                            placeholder="Enter your company name"
                             value={companyName}
                             onChange={(e) => setCompanyName(e.target.value)}
                           />
@@ -933,8 +956,8 @@ export function AuthPage({
               </motion.div>
             </AnimatePresence>
 
-            {/* Small, elegant legal links only — no About or Contact */}
-            <div className="mt-6 pt-4 border-t border-[#29101F]/8 dark:border-[#F2C9D8]/10 flex items-center justify-center gap-4 text-[11px] text-[#29101F]/58 dark:text-[#F2C9D8]/58">
+            {/* Small, elegant legal links + conditional install link */}
+            <div className="mt-6 pt-4 border-t border-[#29101F]/8 dark:border-[#F2C9D8]/10 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] text-[#29101F]/58 dark:text-[#F2C9D8]/58">
               <button
                 type="button"
                 onClick={onOpenTerms}
@@ -952,6 +975,14 @@ export function AuthPage({
               >
                 Privacy Policy
               </button>
+              {canInstall && (
+                <>
+                  <span aria-hidden="true" className="text-[#29101F]/25 dark:text-[#F2C9D8]/25">
+                    ·
+                  </span>
+                  <PWAInstallButton variant="inline" />
+                </>
+              )}
             </div>
           </div>
         </motion.section>

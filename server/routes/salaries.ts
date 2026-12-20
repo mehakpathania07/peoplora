@@ -35,7 +35,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const { supabase, company, employee } = req.auth!;
     assertNoForbiddenTenantOverride(req, company!.id);
-    const isHrOrOwner = employee!.role === 'owner' || employee!.role === 'hr_admin';
+    const isHrOrOwner = employee!.role === 'company_owner' || employee!.role === 'hr_admin';
     const requestedEmployeeId =
       typeof req.query.employee_id === 'string' ? req.query.employee_id.trim() : '';
     if (!isHrOrOwner && requestedEmployeeId && requestedEmployeeId !== employee!.id) {
@@ -108,7 +108,7 @@ router.post(
   '/salaries',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company, employee: actor } = req.auth!;
     assertNoForbiddenTenantOverride(req, company!.id);
@@ -180,7 +180,7 @@ router.patch(
   '/salaries/:id',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner', 'hr_admin'),
+  requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
     const { supabase, company, employee: actor } = req.auth!;
     assertNoForbiddenTenantOverride(req, company!.id);
@@ -235,7 +235,7 @@ router.delete(
   '/salaries/:id',
   requireSupabaseUser,
   requireWorkspaceMember,
-  requireRole('owner'),
+  requireRole('company_owner'),
   asyncHandler(async (req, res) => {
     const { supabase, company, employee: actor } = req.auth!;
     const { data: deleted, error } = await supabase

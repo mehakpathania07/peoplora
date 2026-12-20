@@ -1,4 +1,4 @@
-export type UserRole = 'owner' | 'hr_admin' | 'employee';
+export type UserRole = 'company_owner' | 'hr_admin' | 'employee';
 export type EmploymentType = 'full_time' | 'part_time' | 'contract' | 'intern';
 export type EmploymentStatus = 'active' | 'inactive';
 export type AttendanceStatus = 'present' | 'late' | 'half_day' | 'absent' | 'on_leave';
@@ -11,6 +11,7 @@ export type AnnouncementCategory = 'general' | 'policy' | 'event' | 'holiday';
 
 export interface Company {
   id: string;
+  slug?: string;
   name: string;
   email: string;
   industry: string;

@@ -30,8 +30,8 @@ interface DashboardPageProps {
 export function DashboardPage({ onNavigate }: DashboardPageProps) {
   const { company, employee, role } = useAuth();
   const { showSuccess, showError } = useToast();
-  const isHrOrOwner = role === 'owner' || role === 'hr_admin';
-  const isOwner = role === 'owner';
+  const isHrOrOwner = role === 'company_owner' || role === 'hr_admin';
+  const isOwner = role === 'company_owner';
 
   const [data, setData] = React.useState<DashboardSummary | null>(null);
   const [loading, setLoading] = React.useState(true);

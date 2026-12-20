@@ -27,6 +27,29 @@ export function mapDatabaseError(err: { code?: string; message?: string } | null
       return new ApiError(403, 'You do not have permission to perform this action.', 'FORBIDDEN');
     case 'PGRST116':
       return new ApiError(404, 'Requested record was not found.', 'NOT_FOUND');
+    case 'P0001': {
+      const msg = (err.message || '').toLowerCase();
+      if (msg.includes('workspace_exists') || msg.includes('already exists for this account')) {
+        return new ApiError(409, 'Your account already belongs to a company workspace.', 'WORKSPACE_EXISTS');
+      }
+      if (msg.includes('verify your email')) {
+        return new ApiError(403, 'Please verify your email address before creating a company workspace.', 'EMAIL_NOT_VERIFIED');
+      }
+      if (msg.includes('authentication required')) {
+        return new ApiError(401, 'Authentication required. Please sign in again.', 'UNAUTHORIZED');
+      }
+      if (msg.includes('valid company name')) {
+        return new ApiError(400, 'Please enter a valid company name (at least 2 characters).', 'VALIDATION_ERROR');
+      }
+      if (msg.includes('valid company email')) {
+        return new ApiError(400, 'Please enter a valid company email address.', 'VALIDATION_ERROR');
+      }
+      if (msg.includes('valid owner full name')) {
+        return new ApiError(400, 'Please enter a valid owner full name (at least 2 characters).', 'VALIDATION_ERROR');
+      }
+      console.error('[PEOPLORA DB Error]', err.code, err.message || fallbackMessage);
+      return new ApiError(400, fallbackMessage, 'DATABASE_ERROR');
+    }
     default:
       console.error('[PEOPLORA DB Error]', err.code || 'UNKNOWN', err.message || fallbackMessage);
       return new ApiError(400, fallbackMessage, 'DATABASE_ERROR');

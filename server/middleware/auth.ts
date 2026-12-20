@@ -101,6 +101,17 @@ export function assertNoForbiddenSelfUpdateFields(body: unknown): void {
 }
 
 /**
+ * Normalizes a role read from the database so pre-migration-0009 rows stored as
+ * 'owner' map cleanly to the canonical 'company_owner' role without breaking live
+ * accounts. Never used to accept untrusted role overrides from frontend payloads.
+ */
+export function normalizeStoredRole(rawRole: unknown): UserRole {
+  if (rawRole === 'company_owner' || rawRole === 'owner') return 'company_owner';
+  if (rawRole === 'hr_admin') return 'hr_admin';
+  return 'employee';
+}
+
+/**
  * Strips private personal contact fields from other employees' records when viewed by a regular employee.
  */
 export function sanitizeEmployeeForViewer<T extends { id: string }>(
@@ -108,7 +119,7 @@ export function sanitizeEmployeeForViewer<T extends { id: string }>(
   viewerRole: UserRole,
   viewerEmployeeId: string
 ): T {
-  if (viewerRole === 'owner' || viewerRole === 'hr_admin' || record.id === viewerEmployeeId) {
+  if (viewerRole === 'company_owner' || viewerRole === 'hr_admin' || record.id === viewerEmployeeId) {
     return record;
   }
   const clone = { ...record } as Record<string, unknown>;
@@ -135,7 +146,7 @@ export function assertVerifiedUserAndRole(
   }
 
   if (!employee || !company) {
-    if (expectedRole !== 'owner') {
+    if (expectedRole !== 'company_owner') {
       throw new ApiError(403, ROLE_MISMATCH_MESSAGE, 'WORKSPACE_REQUIRED');
     }
     return {
@@ -153,14 +164,15 @@ export function assertVerifiedUserAndRole(
     );
   }
 
-  if (employee.role !== expectedRole) {
+  const actualRole = normalizeStoredRole(employee.role);
+  if (actualRole !== expectedRole) {
     throw new ApiError(403, ROLE_MISMATCH_MESSAGE, 'ROLE_MISMATCH');
   }
 
   return {
     verified: true,
     workspace_exists: true,
-    role: employee.role,
+    role: actualRole,
   };
 }
 
@@ -209,13 +221,17 @@ export async function requireSupabaseUser(req: Request, _res: Response, next: Ne
       companyRow = (companyData as Company | null) ?? null;
     }
 
+    const normalizedEmployee = employeeRow
+      ? ({ ...(employeeRow as Employee), role: normalizeStoredRole(employeeRow.role) } as Employee)
+      : null;
+
     req.auth = {
       userId: data.user.id,
       email: (data.user.email || '').toLowerCase(),
       emailVerified,
       accessToken: token,
       supabase: userClient,
-      employee: (employeeRow as Employee | null) ?? null,
+      employee: normalizedEmployee,
       company: companyRow,
     };
 

@@ -16,6 +16,7 @@ import {
 import { AnimatePresence, motion } from 'framer-motion';
 import type { AppRoute, NotificationItem } from '../../types/index.ts';
 import { useAuth } from '../../hooks/useAuth.tsx';
+import { PWAInstallButton } from '../PWAInstallButton.tsx';
 import { apiFetch } from '../../lib/api.ts';
 import { cn, formatDate, roleLabel } from '../../lib/utils.ts';
 import { IOS_EASE, IOS_SPRING } from '../../lib/motion.ts';
@@ -33,18 +34,18 @@ interface NavItem {
   key: AppRoute['key'];
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  roles: Array<'owner' | 'hr_admin' | 'employee'>;
+  roles: Array<'company_owner' | 'hr_admin' | 'employee'>;
 }
 
 const navItems: NavItem[] = [
-  { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['owner', 'hr_admin', 'employee'] },
-  { key: 'employees', label: 'Employees', icon: Users, roles: ['owner', 'hr_admin', 'employee'] },
-  { key: 'attendance', label: 'Attendance', icon: Clock, roles: ['owner', 'hr_admin', 'employee'] },
-  { key: 'leaves', label: 'Leave', icon: CalendarDays, roles: ['owner', 'hr_admin', 'employee'] },
-  { key: 'recruitment', label: 'Recruitment', icon: Briefcase, roles: ['owner', 'hr_admin'] },
-  { key: 'salaries', label: 'Salary', icon: ReceiptIndianRupee, roles: ['owner', 'hr_admin', 'employee'] },
-  { key: 'setup', label: 'Company Setup', icon: Building2, roles: ['owner', 'hr_admin'] },
-  { key: 'settings', label: 'Settings', icon: Settings, roles: ['owner', 'hr_admin', 'employee'] },
+  { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['company_owner', 'hr_admin', 'employee'] },
+  { key: 'employees', label: 'Employees', icon: Users, roles: ['company_owner', 'hr_admin', 'employee'] },
+  { key: 'attendance', label: 'Attendance', icon: Clock, roles: ['company_owner', 'hr_admin', 'employee'] },
+  { key: 'leaves', label: 'Leave', icon: CalendarDays, roles: ['company_owner', 'hr_admin', 'employee'] },
+  { key: 'recruitment', label: 'Recruitment', icon: Briefcase, roles: ['company_owner', 'hr_admin'] },
+  { key: 'salaries', label: 'Salary', icon: ReceiptIndianRupee, roles: ['company_owner', 'hr_admin', 'employee'] },
+  { key: 'setup', label: 'Company Setup', icon: Building2, roles: ['company_owner', 'hr_admin'] },
+  { key: 'settings', label: 'Settings', icon: Settings, roles: ['company_owner', 'hr_admin', 'employee'] },
 ];
 
 export function AppShell({
@@ -232,6 +233,7 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="header" />
             <div className="relative">
               <button
                 type="button"
