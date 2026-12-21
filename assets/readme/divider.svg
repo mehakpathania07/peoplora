@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 18" width="1200" height="18" role="presentation" aria-hidden="true">
+  <defs>
+    <linearGradient id="track" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#29101F" stop-opacity="0" />
+      <stop offset="20%" stop-color="#6B1D4A" stop-opacity="0.45" />
+      <stop offset="50%" stop-color="#F2C9D8" stop-opacity="0.35" />
+      <stop offset="80%" stop-color="#6B1D4A" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#29101F" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="pulse" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FF2D95" stop-opacity="0" />
+      <stop offset="50%" stop-color="#FF78BE" stop-opacity="1" />
+      <stop offset="100%" stop-color="#FF2D95" stop-opacity="0" />
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-100%" width="180%" height="300%">
+      <feGaussianBlur stdDeviation="2.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+  <rect x="40" y="8" width="1120" height="2" rx="1" fill="url(#track)" />
+  <rect x="40" y="7.5" width="160" height="3" rx="1.5" fill="url(#pulse)" filter="url(#glow)">
+    <animate attributeName="x" values="40;1000;40" dur="8s" repeatCount="indefinite" />
+  </rect>
+  <circle cx="600" cy="9" r="3" fill="#FF59AC" fill-opacity="0.85">
+    <animate attributeName="opacity" values="0.35;1;0.35" dur="3s" repeatCount="indefinite" />
+  </circle>
+</svg>

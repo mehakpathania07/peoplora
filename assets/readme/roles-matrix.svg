@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 370" width="1200" height="370" role="img" aria-label="PEOPLORA Three-Role RBAC Permissions Overview">
+  <defs>
+    <linearGradient id="rolesBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#130812" />
+      <stop offset="55%" stop-color="#220D1B" />
+      <stop offset="100%" stop-color="#0F0912" />
+    </linearGradient>
+    <linearGradient id="cardOwner" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#451632" stop-opacity="0.78" />
+      <stop offset="100%" stop-color="#1A0B17" stop-opacity="0.92" />
+    </linearGradient>
+    <linearGradient id="cardHr" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#35152C" stop-opacity="0.75" />
+      <stop offset="100%" stop-color="#170B16" stop-opacity="0.92" />
+    </linearGradient>
+    <linearGradient id="cardEmp" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#271324" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#130B14" stop-opacity="0.92" />
+    </linearGradient>
+    <clipPath id="rolesClip">
+      <rect width="1200" height="370" rx="22" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#rolesClip)">
+    <rect width="1200" height="370" fill="url(#rolesBg)" />
+    <rect x="1" y="1" width="1198" height="368" rx="21" fill="none" stroke="#F2C9D8" stroke-opacity="0.16" stroke-width="1.5" />
+
+    <text x="44" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" font-weight="700" letter-spacing="2.8" fill="#FF78BE">
+      ACCESS CONTROL MODEL
+    </text>
+    <text x="44" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="22" font-weight="700" fill="#FAF0F4">
+      Three Canonical Roles — Backend &amp; RLS Enforced
+    </text>
+
+    <!-- Card 1: Company Owner -->
+    <g transform="translate(44, 92)">
+      <rect width="352" height="244" rx="18" fill="url(#cardOwner)" stroke="#FF78BE" stroke-opacity="0.42" stroke-width="1.3" />
+      <rect x="0" y="0" width="352" height="5" rx="2.5" fill="#FF2D95" />
+      <text x="24" y="38" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#FF8AC4">company_owner</text>
+      <circle cx="320" cy="34" r="5" fill="#FF59AC">
+        <animate attributeName="opacity" values="0.5;1;0.5" dur="2.6s" repeatCount="indefinite" />
+      </circle>
+      <text x="24" y="66" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="20" font-weight="700" fill="#FFFFFF">Company Owner</text>
+      <line x1="24" y1="82" x2="328" y2="82" stroke="#F2C9D8" stroke-opacity="0.16" />
+      <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" fill="#F0DCE4">
+        <text x="24" y="108">• Registers new company workspace</text>
+        <text x="24" y="132">• Full org setup &amp; Brand Accent color</text>
+        <text x="24" y="156">• Invites &amp; manages HR/Admin + Employees</text>
+        <text x="24" y="180">• Views audit logs &amp; removes unpaid payroll</text>
+        <text x="24" y="204">• Monthly Reports (incl. Salary Summary)</text>
+        <text x="24" y="226" fill="#FF9DD0">✓ Last-owner protection enforced in DB</text>
+      </g>
+    </g>
+
+    <!-- Card 2: HR / Admin -->
+    <g transform="translate(424, 92)">
+      <rect width="352" height="244" rx="18" fill="url(#cardHr)" stroke="#F2C9D8" stroke-opacity="0.28" stroke-width="1.2" />
+      <rect x="0" y="0" width="352" height="5" rx="2.5" fill="#C964A3" />
+      <text x="24" y="38" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#E8B4D4">hr_admin</text>
+      <text x="24" y="66" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="20" font-weight="700" fill="#FFFFFF">HR / Admin</text>
+      <line x1="24" y1="82" x2="328" y2="82" stroke="#F2C9D8" stroke-opacity="0.16" />
+      <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" fill="#F0DCE4">
+        <text x="24" y="108">• Onboards via secure Owner invite link</text>
+        <text x="24" y="132">• Invites &amp; manages Employee accounts only</text>
+        <text x="24" y="156">• Manages attendance, leaves &amp; holidays</text>
+        <text x="24" y="180">• Runs recruitment jobs &amp; candidates</text>
+        <text x="24" y="204">• Drafts/edits payroll &amp; Monthly Reports</text>
+        <text x="24" y="226" fill="#E8B4D4">✓ Cannot modify Owner or other HR roles</text>
+      </g>
+    </g>
+
+    <!-- Card 3: Employee -->
+    <g transform="translate(804, 92)">
+      <rect width="352" height="244" rx="18" fill="url(#cardEmp)" stroke="#F2C9D8" stroke-opacity="0.2" stroke-width="1.2" />
+      <rect x="0" y="0" width="352" height="5" rx="2.5" fill="#F2C9D8" fill-opacity="0.7" />
+      <text x="24" y="38" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#F2C9D8">employee</text>
+      <text x="24" y="66" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="20" font-weight="700" fill="#FFFFFF">Employee</text>
+      <line x1="24" y1="82" x2="328" y2="82" stroke="#F2C9D8" stroke-opacity="0.16" />
+      <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" fill="#F0DCE4">
+        <text x="24" y="108">• Onboards via Owner / HR invite link</text>
+        <text x="24" y="132">• Views &amp; updates own contact profile</text>
+        <text x="24" y="156">• Daily check-in / check-out attendance</text>
+        <text x="24" y="180">• Applies, edits &amp; cancels pending leave</text>
+        <text x="24" y="204">• Views &amp; downloads own PDF salary slips</text>
+        <text x="24" y="226" fill="#F2C9D8">✓ Colleague PII &amp; admin APIs blocked</text>
+      </g>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" width="1200" height="440" role="img" aria-label="PEOPLORA System Architecture Diagram">
+  <defs>
+    <linearGradient id="archBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#130812" />
+      <stop offset="50%" stop-color="#220D1B" />
+      <stop offset="100%" stop-color="#0F0912" />
+    </linearGradient>
+    <linearGradient id="nodeFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#351428" stop-opacity="0.88" />
+      <stop offset="100%" stop-color="#190B17" stop-opacity="0.92" />
+    </linearGradient>
+    <linearGradient id="subFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#29101F" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#140913" stop-opacity="0.82" />
+    </linearGradient>
+    <linearGradient id="edgeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FF59AC" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#F2C9D8" stop-opacity="0.7" />
+    </linearGradient>
+    <filter id="dotGlow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="3" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <clipPath id="archClip">
+      <rect width="1200" height="440" rx="22" />
+    </clipPath>
+    <pattern id="archDots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="14" cy="14" r="1" fill="#F2C9D8" fill-opacity="0.06" />
+    </pattern>
+  </defs>
+
+  <g clip-path="url(#archClip)">
+    <rect width="1200" height="440" fill="url(#archBg)" />
+    <rect width="1200" height="440" fill="url(#archDots)" />
+    <rect x="1" y="1" width="1198" height="438" rx="21" fill="none" stroke="#F2C9D8" stroke-opacity="0.16" stroke-width="1.5" />
+
+    <!-- Header -->
+    <text x="48" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="2.8" fill="#FF78BE">
+      SYSTEM ARCHITECTURE
+    </text>
+    <text x="48" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#FAF0F4">
+      End-to-End Request, Auth &amp; Multi-Tenant Data Flow
+    </text>
+    <text x="1152" y="56" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#F2C9D8" fill-opacity="0.6">
+      HTTPS · Bearer JWT · RLS
+    </text>
+
+    <!-- Primary Flow Connectors (row y=184) -->
+    <line x1="184" y1="184" x2="226" y2="184" stroke="url(#edgeGrad)" stroke-width="2" />
+    <line x1="414" y1="184" x2="456" y2="184" stroke="url(#edgeGrad)" stroke-width="2" />
+    <line x1="654" y1="184" x2="696" y2="184" stroke="url(#edgeGrad)" stroke-width="2" />
+    <line x1="894" y1="184" x2="936" y2="184" stroke="url(#edgeGrad)" stroke-width="2" />
+
+    <!-- Arrowheads -->
+    <polygon points="228,184 220,179 220,189" fill="#F2C9D8" />
+    <polygon points="458,184 450,179 450,189" fill="#F2C9D8" />
+    <polygon points="698,184 690,179 690,189" fill="#F2C9D8" />
+    <polygon points="938,184 930,179 930,189" fill="#F2C9D8" />
+
+    <!-- Animated flowing packet pulse across primary lane -->
+    <circle cy="184" r="4" fill="#FF59AC" filter="url(#dotGlow)">
+      <animate attributeName="cx" values="184;226;414;456;654;696;894;936" keyTimes="0;0.14;0.28;0.42;0.57;0.71;0.85;1" dur="5.2s" repeatCount="indefinite" />
+      <animate attributeName="opacity" values="0;1;0;1;0;1;0;1" keyTimes="0;0.05;0.15;0.33;0.44;0.62;0.73;0.95" dur="5.2s" repeatCount="indefinite" />
+    </circle>
+
+    <!-- Secondary vertical connectors -->
+    <line x1="320" y1="258" x2="320" y2="300" stroke="#F2C9D8" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="4 4" />
+    <line x1="555" y1="258" x2="555" y2="300" stroke="#F2C9D8" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="4 4" />
+    <line x1="1044" y1="258" x2="1044" y2="300" stroke="#F2C9D8" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="4 4" />
+
+    <!-- Node 1: User -->
+    <g transform="translate(48, 110)">
+      <rect width="136" height="148" rx="16" fill="url(#nodeFill)" stroke="#F2C9D8" stroke-opacity="0.26" stroke-width="1.2" />
+      <rect x="0" y="0" width="136" height="4" rx="2" fill="#F2C9D8" fill-opacity="0.45" />
+      <circle cx="68" cy="48" r="18" fill="#FF2D95" fill-opacity="0.16" stroke="#FF78BE" stroke-opacity="0.45" />
+      <circle cx="68" cy="43" r="6" fill="#FAF0F4" />
+      <path d="M56 59 C56 52 80 52 80 59" fill="none" stroke="#FAF0F4" stroke-width="2.2" stroke-linecap="round" />
+      <text x="68" y="90" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF">User</text>
+      <text x="68" y="110" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" fill="#E8CFD9" fill-opacity="0.78">Owner · HR/Admin</text>
+      <text x="68" y="126" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" fill="#E8CFD9" fill-opacity="0.78">Employee · Mobile</text>
+    </g>
+
+    <!-- Node 2: React Frontend -->
+    <g transform="translate(226, 110)">
+      <rect width="188" height="148" rx="16" fill="url(#nodeFill)" stroke="#FF78BE" stroke-opacity="0.34" stroke-width="1.2" />
+      <rect x="0" y="0" width="188" height="4" rx="2" fill="#FF59AC" />
+      <text x="94" y="34" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" letter-spacing="1.4" fill="#FF92CA">FRONTEND SPA</text>
+      <text x="94" y="62" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">React 19 + Vite</text>
+      <text x="94" y="88" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.82">TypeScript · Tailwind v4</text>
+      <text x="94" y="106" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.82">Framer Motion · Recharts</text>
+      <text x="94" y="128" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#F2C9D8" fill-opacity="0.65">Theme + Brand Accent</text>
+    </g>
+
+    <!-- Node 3: Backend API -->
+    <g transform="translate(456, 110)">
+      <rect width="198" height="148" rx="16" fill="url(#nodeFill)" stroke="#FF78BE" stroke-opacity="0.34" stroke-width="1.2" />
+      <rect x="0" y="0" width="198" height="4" rx="2" fill="#F28BB9" />
+      <text x="99" y="34" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" letter-spacing="1.4" fill="#FF92CA">SERVERLESS / NODE</text>
+      <text x="99" y="62" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">Express API (/api/*)</text>
+      <text x="99" y="88" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.82">12 Route Modules · Zod</text>
+      <text x="99" y="106" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.82">CORS · Rate Limit · Guards</text>
+      <text x="99" y="128" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#F2C9D8" fill-opacity="0.65">server.ts · api/index.ts</text>
+    </g>
+
+    <!-- Node 4: Supabase Auth -->
+    <g transform="translate(696, 110)">
+      <rect width="198" height="148" rx="16" fill="url(#nodeFill)" stroke="#F2C9D8" stroke-opacity="0.28" stroke-width="1.2" />
+      <rect x="0" y="0" width="198" height="4" rx="2" fill="#C66EA6" />
+      <text x="99" y="34" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" letter-spacing="1.4" fill="#F2C9D8">IDENTITY LAYER</text>
+      <text x="99" y="62" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">Supabase Auth</text>
+      <text x="99" y="88" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.82">Verified Email · PKCE</text>
+      <text x="99" y="106" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.82">JWT Session · Reset Flow</text>
+      <text x="99" y="128" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#F2C9D8" fill-opacity="0.65">/auth/callback</text>
+    </g>
+
+    <!-- Node 5: PostgreSQL + RLS -->
+    <g transform="translate(936, 110)">
+      <rect width="216" height="148" rx="16" fill="url(#nodeFill)" stroke="#FF78BE" stroke-opacity="0.4" stroke-width="1.4" />
+      <rect x="0" y="0" width="216" height="4" rx="2" fill="#FF2D95" />
+      <text x="108" y="34" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" letter-spacing="1.4" fill="#FF92CA">DATA &amp; ISOLATION</text>
+      <text x="108" y="62" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">PostgreSQL + RLS</text>
+      <text x="108" y="88" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.82">18+ Tenant-Scoped Tables</text>
+      <text x="108" y="106" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.82">company_id Policies · RPCs</text>
+      <text x="108" y="128" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#F2C9D8" fill-opacity="0.65">13 SQL Migrations</text>
+    </g>
+
+    <!-- Supporting Layer Cards (y=300) -->
+    <g transform="translate(150, 300)">
+      <rect width="286" height="96" rx="14" fill="url(#subFill)" stroke="#F2C9D8" stroke-opacity="0.18" stroke-width="1" />
+      <text x="20" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="700" fill="#FFE6F0">PWA &amp; Document Exports</text>
+      <text x="20" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.78">Workbox precaches static shell only;</text>
+      <text x="20" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.78">API/Supabase strictly NetworkOnly.</text>
+      <text x="20" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#FF92CA">jsPDF slips · ExcelJS workbooks</text>
+    </g>
+
+    <g transform="translate(460, 300)">
+      <rect width="330" height="96" rx="14" fill="url(#subFill)" stroke="#F2C9D8" stroke-opacity="0.18" stroke-width="1" />
+      <text x="20" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="700" fill="#FFE6F0">Link-Only Invitation Pipeline</text>
+      <text x="20" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.78">CSPRNG token → SHA-256 hash stored in DB.</text>
+      <text x="20" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.78">Copy Link or WhatsApp share → /accept-invite</text>
+      <text x="20" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#FF92CA">Zero SMTP / Resend dependency</text>
+    </g>
+
+    <g transform="translate(814, 300)">
+      <rect width="338" height="96" rx="14" fill="url(#subFill)" stroke="#F2C9D8" stroke-opacity="0.18" stroke-width="1" />
+      <text x="20" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="700" fill="#FFE6F0">Data Integrity &amp; Audit Trail</text>
+      <text x="20" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.78">Append-only audit_logs &amp; user_consents.</text>
+      <text x="20" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" fill="#E8CFD9" fill-opacity="0.78">Soft-archiving, paid payroll lock &amp; owner guard.</text>
+      <text x="20" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#FF92CA">service_role server-only</text>
+    </g>
+  </g>
+</svg>
