@@ -8,6 +8,7 @@ export type JobStatus = 'open' | 'paused' | 'closed';
 export type CandidateStatus = 'applied' | 'screening' | 'interview' | 'offered' | 'hired' | 'rejected';
 export type SalaryPaymentStatus = 'draft' | 'verified' | 'paid';
 export type AnnouncementCategory = 'general' | 'policy' | 'event' | 'holiday';
+export type InvitationStatus = 'pending' | 'accepted' | 'expired' | 'revoked';
 
 export interface Company {
   id: string;
@@ -92,6 +93,23 @@ export interface Employee {
   location_name?: string | null;
   shift_name?: string | null;
   manager_name?: string | null;
+  invitation_status?: InvitationStatus | null;
+  pending_invitation_id?: string | null;
+  invitation_expires_at?: string | null;
+}
+
+export interface InvitationRecord {
+  id: string;
+  company_id: string;
+  employee_id: string;
+  email: string;
+  role: 'hr_admin' | 'employee';
+  status: InvitationStatus;
+  expires_at: string;
+  accepted_at?: string | null;
+  created_at: string;
+  employee_name?: string | null;
+  employee_code?: string | null;
 }
 
 export interface AttendanceRecord {
@@ -301,6 +319,7 @@ export type PublicRoute =
   | 'reset'
   | 'workspace'
   | 'auth-callback'
+  | 'accept-invite'
   | 'about'
   | 'terms'
   | 'privacy';

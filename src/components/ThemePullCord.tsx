@@ -151,7 +151,7 @@ export function ThemePullCord() {
     <div
       data-testid="theme-pull-cord"
       className="fixed top-0 right-3 sm:right-5 z-50 pointer-events-none flex flex-col items-center select-none"
-      style={{ position: 'fixed', top: 0 }}
+      style={{ position: 'fixed', top: 'env(safe-area-inset-top, 0px)' }}
       onMouseEnter={() => setShowHint(true)}
       onMouseLeave={() => !isDragging && setShowHint(false)}
     >

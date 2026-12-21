@@ -16,6 +16,8 @@ const migrations = [
   'supabase/migrations/0007_security_hardening.sql',
   'supabase/migrations/0008_auth_and_rls_audit_hardening.sql',
   'supabase/migrations/0009_workspace_registration_and_company_owner.sql',
+  'supabase/migrations/0010_grant_table_privileges.sql',
+  'supabase/migrations/0011_invitations.sql',
 ];
 
 const envVars = [
@@ -23,11 +25,26 @@ const envVars = [
   { name: 'VITE_SUPABASE_ANON_KEY', scope: 'Frontend', desc: 'Public anon key (safe for browser)' },
   { name: 'SUPABASE_URL', scope: 'Backend', desc: 'Same Supabase Project URL' },
   { name: 'SUPABASE_ANON_KEY', scope: 'Backend', desc: 'Same public anon key' },
-  { name: 'APP_URL', scope: 'Backend', desc: 'Public site origin for email verification & reset redirects' },
+  { name: 'APP_URL', scope: 'Backend', desc: 'Public site origin for email verification, invite & reset links' },
   {
     name: 'SUPABASE_SERVICE_ROLE_KEY',
+    scope: 'Backend only (required for invites)',
+    desc: 'Enables secure single-use invitations and account activation',
+  },
+  {
+    name: 'INVITE_EXPIRY_HOURS',
     scope: 'Backend only (optional)',
-    desc: 'Enables emailing employee invites from the server',
+    desc: 'Invitation link lifetime in hours (default 72)',
+  },
+  {
+    name: 'RESEND_API_KEY',
+    scope: 'Backend only (optional)',
+    desc: 'Enables automatic invitation email delivery via Resend',
+  },
+  {
+    name: 'INVITE_FROM_EMAIL',
+    scope: 'Backend only (optional)',
+    desc: 'Verified sender address used for invitation emails',
   },
 ];
 

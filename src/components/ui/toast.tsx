@@ -44,17 +44,17 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 w-full max-w-sm pointer-events-none px-4 sm:px-0"
+        className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] lg:bottom-5 right-0 sm:right-4 z-[60] flex flex-col gap-2 w-full sm:max-w-sm pointer-events-none px-4 sm:px-0"
       >
         <AnimatePresence>
           {items.map((item) => (
             <motion.div
               key={item.id}
-              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              initial={{ opacity: 0, y: 12, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.98 }}
-              transition={{ duration: 0.18 }}
-              className="pointer-events-auto flex items-start gap-2.5 rounded-lg border border-[#29101F]/12 dark:border-[#F2C9D8]/16 bg-white dark:bg-[#1e1222] px-4 py-3 shadow-lg text-sm text-[#100B13] dark:text-[#F6F1F3]"
+              exit={{ opacity: 0, y: 8, scale: 0.97 }}
+              transition={{ duration: 0.2 }}
+              className="pointer-events-auto flex items-start gap-2.5 rounded-2xl border glass-surface-chrome px-4 py-3 text-sm text-[#100B13] dark:text-[#F6F1F3]"
             >
               {item.type === 'success' ? (
                 <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />

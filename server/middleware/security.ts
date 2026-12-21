@@ -45,3 +45,38 @@ export function apiCors(req: Request, res: Response, next: NextFunction): void {
 
   next();
 }
+
+export function createRateLimiter(options: { windowMs: number; maxRequests: number }) {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const now = Date.now();
+    // Periodically prune expired entries to keep memory bounded
+    if (buckets.size > 500) {
+      for (const [key, entry] of buckets) {
+        if (entry.resetAt <= now) buckets.delete(key);
+      }
+    }
+
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const current = buckets.get(ip);
+    if (!current || current.resetAt <= now) {
+      buckets.set(ip, { count: 1, resetAt: now + options.windowMs });
+      next();
+      return;
+    }
+
+    if (current.count >= options.maxRequests) {
+      const retrySeconds = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retrySeconds));
+      res.status(429).json({
+        error: 'Too many requests. Please wait a moment and try again.',
+        code: 'RATE_LIMITED',
+      });
+      return;
+    }
+
+    current.count += 1;
+    next();
+  };
+}

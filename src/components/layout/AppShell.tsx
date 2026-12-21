@@ -129,11 +129,11 @@ export function AppShell({
                 <motion.span
                   layoutId="sidebar-active-pill"
                   transition={IOS_SPRING}
-                  className="absolute inset-0 rounded-xl bg-[#FF2D95] shadow-sm shadow-[#FF2D95]/25"
+                  className="absolute inset-0 rounded-xl bg-gradient-to-b from-[#FF3D9E] to-[#E52284] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_8px_18px_-10px_rgba(255,45,149,0.55)]"
                 />
               )}
               {active && isMobile && (
-                <span className="absolute inset-0 rounded-xl bg-[#FF2D95] shadow-sm" />
+                <span className="absolute inset-0 rounded-xl bg-gradient-to-b from-[#FF3D9E] to-[#E52284] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_6px_14px_-8px_rgba(255,45,149,0.5)]" />
               )}
               <Icon className="h-4 w-4 shrink-0 relative z-10" />
               <span className="relative z-10">{item.label}</span>
@@ -142,7 +142,7 @@ export function AppShell({
         })}
       </nav>
 
-      <div className="p-3 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12 space-y-2">
+      <div className="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12 space-y-2">
         <div className="px-2.5 py-2">
           <div className="text-sm font-medium text-[#100B13] dark:text-white truncate">
             {employee?.full_name || 'User'}
@@ -154,7 +154,7 @@ export function AppShell({
         <button
           type="button"
           onClick={() => void signOut()}
-          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#29101F]/75 dark:text-[#F2C9D8]/75 hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300 transition-colors active:scale-[0.98] cursor-pointer"
+          className="w-full min-h-[42px] flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#29101F]/78 dark:text-[#F2C9D8]/78 hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300 transition-colors active:scale-[0.98] cursor-pointer"
         >
           <LogOut className="h-3.5 w-3.5" />
           <span>Sign out</span>
@@ -164,13 +164,13 @@ export function AppShell({
   );
 
   return (
-    <div className="min-h-screen peoplora-canvas flex">
+    <div className="min-h-[100dvh] peoplora-canvas flex overflow-x-clip">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 border-r border-[#29101F]/10 dark:border-[#F2C9D8]/12 bg-white/75 dark:bg-[#140c17]/85 backdrop-blur-xl sticky top-0 h-screen">
+      <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 border-r border-[#29101F]/10 dark:border-[#F2C9D8]/12 glass-surface-chrome sticky top-0 h-screen">
         {renderSidebarContent(false)}
       </aside>
 
-      {/* Smooth iOS-style Mobile Drawer */}
+      {/* Smooth iOS Liquid Glass Mobile Drawer */}
       <AnimatePresence>
         {mobileOpen && (
           <div className="fixed inset-0 z-50 lg:hidden flex">
@@ -178,8 +178,8 @@ export function AppShell({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.22 }}
-              className="fixed inset-0 bg-[#100B13]/50 backdrop-blur-xs"
+              transition={{ duration: 0.2 }}
+              className="fixed inset-0 bg-[#100B13]/45 backdrop-blur-xs"
               onClick={() => setMobileOpen(false)}
             />
             <motion.aside
@@ -187,13 +187,13 @@ export function AppShell({
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ type: 'spring', stiffness: 360, damping: 36, mass: 0.9 }}
-              className="relative z-10 w-68 max-w-[82vw] bg-white/96 dark:bg-[#140c17]/96 backdrop-blur-xl h-full border-r border-[#29101F]/10 dark:border-[#F2C9D8]/12 shadow-2xl"
+              className="relative z-10 w-72 max-w-[84vw] rounded-r-[28px] glass-surface-chrome h-full border-r pt-[env(safe-area-inset-top)] shadow-2xl overflow-hidden"
             >
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
                 aria-label="Close navigation menu"
-                className="absolute top-4 right-3 h-8 w-8 rounded-lg flex items-center justify-center text-[#29101F]/70 dark:text-[#F2C9D8]/70 hover:bg-[#29101F]/8 dark:hover:bg-white/10 active:scale-[0.95] transition-all cursor-pointer"
+                className="absolute top-[calc(1rem+env(safe-area-inset-top))] right-3 h-9 w-9 rounded-xl flex items-center justify-center text-[#29101F]/70 dark:text-[#F2C9D8]/75 hover:bg-[#29101F]/8 dark:hover:bg-white/10 active:scale-[0.95] transition-all cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -208,16 +208,16 @@ export function AppShell({
         {/* Right padding reserves breathing room for the hanging pull-cord switch */}
         <header
           className={cn(
-            'shrink-0 pl-4 sm:pl-6 lg:pl-8 pr-14 sm:pr-20 border-b border-[#29101F]/10 dark:border-[#F2C9D8]/12 bg-white/75 dark:bg-[#140c17]/80 backdrop-blur-xl flex items-center justify-between gap-4 sticky top-0 z-30 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
-            scrolled ? 'h-12 shadow-sm' : 'h-14'
+            'shrink-0 pl-3.5 sm:pl-6 lg:pl-8 pr-14 sm:pr-20 pt-[env(safe-area-inset-top)] border-b glass-surface-chrome flex items-center justify-between gap-3 sticky top-0 z-30 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            scrolled ? 'min-h-[3.25rem] shadow-sm' : 'min-h-[3.5rem]'
           )}
         >
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden h-9 w-9 rounded-lg flex items-center justify-center text-[#100B13] dark:text-white hover:bg-[#29101F]/8 dark:hover:bg-white/10 active:scale-[0.95] transition-all cursor-pointer"
+              className="lg:hidden h-10 w-10 rounded-xl flex items-center justify-center shrink-0 text-[#100B13] dark:text-white hover:bg-[#29101F]/8 dark:hover:bg-white/10 active:scale-[0.95] transition-all cursor-pointer"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -243,7 +243,7 @@ export function AppShell({
                   if (next) void loadNotifications();
                 }}
                 aria-label="Notifications"
-                className="relative h-9 w-9 rounded-lg flex items-center justify-center text-[#29101F]/75 dark:text-[#F2C9D8]/80 hover:bg-[#29101F]/8 dark:hover:bg-white/10 active:scale-[0.95] transition-all cursor-pointer"
+                className="relative h-10 w-10 sm:h-9 sm:w-9 rounded-xl flex items-center justify-center text-[#29101F]/78 dark:text-[#F2C9D8]/82 hover:bg-[#29101F]/8 dark:hover:bg-white/10 active:scale-[0.95] transition-all cursor-pointer"
               >
                 <Bell className="h-4 w-4" />
                 {unreadCount > 0 && (
@@ -260,7 +260,7 @@ export function AppShell({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 6, scale: 0.96 }}
                     transition={{ duration: 0.18, ease: IOS_EASE }}
-                    className="fixed sm:absolute right-12 sm:right-0 top-14 sm:top-11 w-[calc(100vw-4rem)] sm:w-80 rounded-2xl bg-white/95 dark:bg-[#1a101d]/95 backdrop-blur-xl border border-[#29101F]/12 dark:border-[#F2C9D8]/16 shadow-2xl z-40 overflow-hidden"
+                    className="fixed sm:absolute left-4 right-4 sm:left-auto sm:right-0 top-[calc(3.9rem+env(safe-area-inset-top))] sm:top-11 sm:w-80 rounded-2xl glass-surface-chrome border shadow-2xl z-40 overflow-hidden"
                   >
                     <div className="px-4 py-3 border-b border-[#29101F]/10 dark:border-[#F2C9D8]/12 flex items-center justify-between">
                       <span className="text-xs font-semibold text-[#100B13] dark:text-white">Notifications</span>
@@ -298,7 +298,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-6">
+        <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-28 lg:pb-8">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeRoute}
@@ -312,9 +312,9 @@ export function AppShell({
           </AnimatePresence>
         </main>
 
-        <footer className="mt-auto mb-16 lg:mb-0 px-4 sm:px-6 lg:px-8 py-4 border-t border-[#29101F]/8 dark:border-[#F2C9D8]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-[#29101F]/55 dark:text-[#F2C9D8]/55">
+        <footer className="mt-auto mb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:mb-0 px-4 sm:px-6 lg:px-8 py-4 border-t border-[#29101F]/8 dark:border-[#F2C9D8]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-[#29101F]/55 dark:text-[#F2C9D8]/55">
           <span>© {new Date().getFullYear()} PEOPLORA · People. Purpose. Progress.</span>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
             <button
               type="button"
               onClick={onOpenAbout}
@@ -339,10 +339,10 @@ export function AppShell({
           </div>
         </footer>
 
-        {/* Mobile Bottom Navigation Bar */}
+        {/* Apple-inspired Floating Liquid Glass Mobile Navigation Dock */}
         <nav
           aria-label="Mobile navigation"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 border-t border-[#29101F]/12 dark:border-[#F2C9D8]/14 bg-white/92 dark:bg-[#140c17]/95 backdrop-blur-xl grid grid-cols-5"
+          className="lg:hidden fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] inset-x-3 z-30 h-[60px] rounded-[24px] border glass-surface-chrome grid grid-cols-5 items-center px-1.5"
         >
           {[
             { key: 'dashboard' as const, label: 'Home', icon: LayoutDashboard },
@@ -358,30 +358,30 @@ export function AppShell({
                 type="button"
                 onClick={() => onNavigate(item.key)}
                 className={cn(
-                  'relative flex flex-col items-center justify-center gap-1 text-[10px] font-medium active:scale-[0.94] transition-transform cursor-pointer',
+                  'relative h-12 rounded-[18px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium active:scale-[0.94] transition-all whitespace-nowrap cursor-pointer',
                   active
-                    ? 'text-[#FF2D95]'
-                    : 'text-[#29101F]/65 dark:text-[#F2C9D8]/65'
+                    ? 'text-[#c2186e] dark:text-[#FF5CAD]'
+                    : 'text-[#29101F]/65 dark:text-[#F2C9D8]/68'
                 )}
               >
                 {active && (
                   <motion.span
                     layoutId="mobile-nav-indicator"
                     transition={IOS_SPRING}
-                    className="absolute top-0 w-8 h-0.5 rounded-b-full bg-[#FF2D95]"
+                    className="absolute inset-0 rounded-[18px] bg-[#FF2D95]/11 dark:bg-[#FF2D95]/18 border border-[#FF2D95]/20 dark:border-[#FF5CAD]/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:shadow-[inset_0_1px_0_rgba(255,200,226,0.16)]"
                   />
                 )}
-                <Icon className="h-4 w-4" />
-                <span>{item.label}</span>
+                <Icon className="h-[18px] w-[18px] relative z-10" />
+                <span className="relative z-10">{item.label}</span>
               </button>
             );
           })}
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="flex flex-col items-center justify-center gap-1 text-[10px] font-medium text-[#29101F]/65 dark:text-[#F2C9D8]/65 active:scale-[0.94] transition-transform cursor-pointer"
+            className="h-12 rounded-[18px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-[#29101F]/65 dark:text-[#F2C9D8]/68 active:scale-[0.94] transition-all whitespace-nowrap cursor-pointer"
           >
-            <Menu className="h-4 w-4" />
+            <Menu className="h-[18px] w-[18px]" />
             <span>More</span>
           </button>
         </nav>

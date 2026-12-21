@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { Plus, Search, Users, Eye, Pencil, UserCheck, UserX } from 'lucide-react';
-import type { Department, Designation, Employee, EmploymentType, Location, Shift, UserRole } from '../types/index.ts';
+import { Plus, Search, Users, Eye, Pencil, UserCheck, UserX, Mail, Ban, Copy, Check } from 'lucide-react';
+import type { Department, Designation, Employee, EmploymentType, InvitationStatus, Location, Shift, UserRole } from '../types/index.ts';
 import { useAuth } from '../hooks/useAuth.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { employmentTypeLabel, formatDate, getErrorMessage, roleLabel, todayIsoDate } from '../lib/utils.ts';
@@ -17,6 +17,35 @@ interface WorkspaceCatalog {
   designations: Designation[];
   locations: Location[];
   shifts: Shift[];
+}
+
+interface IssuedInviteDialogState {
+  employeeName: string;
+  email: string;
+  role: UserRole;
+  inviteUrl: string | null;
+  emailSent: boolean;
+  emailReason?: string;
+  expiresAt?: string;
+}
+
+function InviteStatusText({ status }: { status?: InvitationStatus | null }) {
+  if (!status) {
+    return <span className="text-xs text-[#29101F]/45 dark:text-[#F2C9D8]/45">Not invited</span>;
+  }
+  const colorMap: Record<InvitationStatus, string> = {
+    pending: 'text-amber-700 dark:text-amber-300',
+    accepted: 'text-emerald-700 dark:text-emerald-300',
+    expired: 'text-rose-700 dark:text-rose-300',
+    revoked: 'text-[#29101F]/50 dark:text-[#F2C9D8]/50',
+  };
+  const labelMap: Record<InvitationStatus, string> = {
+    pending: 'Pending',
+    accepted: 'Accepted',
+    expired: 'Expired',
+    revoked: 'Revoked',
+  };
+  return <span className={`text-xs font-medium whitespace-nowrap ${colorMap[status]}`}>{labelMap[status]}</span>;
 }
 
 function getInitials(name: string) {
@@ -101,6 +130,9 @@ export function EmployeesPage() {
   const [form, setForm] = React.useState(emptyForm);
   const [saving, setSaving] = React.useState(false);
   const [formError, setFormError] = React.useState('');
+  const [inviteBusyId, setInviteBusyId] = React.useState<string | null>(null);
+  const [issuedInvite, setIssuedInvite] = React.useState<IssuedInviteDialogState | null>(null);
+  const [copiedInviteUrl, setCopiedInviteUrl] = React.useState(false);
 
   const loadData = React.useCallback(async () => {
     setError('');
@@ -198,13 +230,40 @@ export function EmployeesPage() {
         });
         showSuccess('Employee details updated.');
       } else {
-        const res = await apiFetch<{ employee: Employee; invite_sent: boolean }>('/api/employees', {
+        const res = await apiFetch<{
+          employee: Employee;
+          invite_sent: boolean;
+          invite_url?: string | null;
+          email_reason?: string;
+          invite_error?: string;
+          invitation?: { expires_at?: string } | null;
+        }>('/api/employees', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        showSuccess(
-          res.invite_sent ? 'Employee added and invite email sent.' : 'Employee added successfully.'
-        );
+        if (payload && 'send_invite' in payload && payload.send_invite) {
+          if (res.invite_error) {
+            showError(`Employee added, but invitation could not be created: ${res.invite_error}`);
+          } else {
+            setCopiedInviteUrl(false);
+            setIssuedInvite({
+              employeeName: res.employee.full_name,
+              email: res.employee.email,
+              role: res.employee.role,
+              inviteUrl: res.invite_url ?? null,
+              emailSent: Boolean(res.invite_sent),
+              emailReason: res.email_reason,
+              expiresAt: res.invitation?.expires_at,
+            });
+            showSuccess(
+              res.invite_sent
+                ? 'Employee added and invitation email sent.'
+                : 'Employee added and single-use invitation link created.'
+            );
+          }
+        } else {
+          showSuccess('Employee added successfully.');
+        }
       }
       setFormOpen(false);
       await loadData();
@@ -239,6 +298,75 @@ export function EmployeesPage() {
       return;
     }
     void executeStatusChange(emp);
+  };
+
+  const handleSendInvite = async (emp: Employee) => {
+    setInviteBusyId(emp.id);
+    try {
+      const res = await apiFetch<{
+        invitation: { id: string; expires_at: string };
+        invite_url: string | null;
+        email_sent: boolean;
+        email_reason?: string;
+      }>('/api/invitations', {
+        method: 'POST',
+        body: JSON.stringify({ employee_id: emp.id }),
+      });
+      setCopiedInviteUrl(false);
+      setIssuedInvite({
+        employeeName: emp.full_name,
+        email: emp.email,
+        role: emp.role,
+        inviteUrl: res.invite_url,
+        emailSent: res.email_sent,
+        emailReason: res.email_reason,
+        expiresAt: res.invitation.expires_at,
+      });
+      showSuccess(
+        res.email_sent
+          ? `Invitation email sent to ${emp.email}.`
+          : `Single-use invitation link created for ${emp.full_name}.`
+      );
+      await loadData();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setInviteBusyId(null);
+    }
+  };
+
+  const handleRevokeInvite = async (emp: Employee) => {
+    if (!emp.pending_invitation_id) return;
+    setInviteBusyId(emp.id);
+    try {
+      await apiFetch(`/api/invitations/${emp.pending_invitation_id}/revoke`, {
+        method: 'POST',
+      });
+      showSuccess(`Revoked pending invitation for ${emp.full_name}.`);
+      await loadData();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setInviteBusyId(null);
+    }
+  };
+
+  const handleCopyInviteUrl = async () => {
+    if (!issuedInvite?.inviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(issuedInvite.inviteUrl);
+      setCopiedInviteUrl(true);
+      showSuccess('Invitation link copied to clipboard.');
+    } catch {
+      showError('Could not copy automatically. Please select and copy the link manually.');
+    }
+  };
+
+  const canManageInvite = (emp: Employee) => {
+    if (!isHrOrOwner || emp.auth_user_id || emp.employment_status !== 'active') return false;
+    if (emp.role === 'company_owner') return false;
+    if (emp.role === 'hr_admin' && !isOwner) return false;
+    return true;
   };
 
   const selfOnlyEdit = !isHrOrOwner && editing?.id === me?.id;
@@ -363,6 +491,7 @@ export function EmployeesPage() {
                   <th className="py-3 px-4">Department</th>
                   <th className="py-3 px-4">Designation</th>
                   <th className="py-3 px-4">Role</th>
+                  {isHrOrOwner && <th className="py-3 px-4">Invite</th>}
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-5 text-right">Actions</th>
                 </tr>
@@ -391,6 +520,11 @@ export function EmployeesPage() {
                     <td className="py-3 px-4 text-xs text-[#29101F]/75 dark:text-[#F2C9D8]/75 whitespace-nowrap">
                       {roleLabel(emp.role)}
                     </td>
+                    {isHrOrOwner && (
+                      <td className="py-3 px-4">
+                        <InviteStatusText status={emp.auth_user_id ? 'accepted' : emp.invitation_status} />
+                      </td>
+                    )}
                     <td className="py-3 px-4">
                       <StatusText status={emp.employment_status} />
                     </td>
@@ -405,6 +539,34 @@ export function EmployeesPage() {
                         >
                           <Eye className="h-4 w-4" />
                         </button>
+                        {canManageInvite(emp) && inviteEnabled && (
+                          <button
+                            type="button"
+                            disabled={inviteBusyId === emp.id}
+                            onClick={() => void handleSendInvite(emp)}
+                            title={
+                              emp.invitation_status === 'pending'
+                                ? 'Resend invitation'
+                                : 'Send invitation'
+                            }
+                            aria-label={`Invite ${emp.full_name}`}
+                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#007BA7] dark:text-[#5cc2e6] hover:bg-[#007BA7]/10 cursor-pointer disabled:opacity-50"
+                          >
+                            <Mail className="h-4 w-4" />
+                          </button>
+                        )}
+                        {canManageInvite(emp) && emp.pending_invitation_id && (
+                          <button
+                            type="button"
+                            disabled={inviteBusyId === emp.id}
+                            onClick={() => void handleRevokeInvite(emp)}
+                            title="Revoke pending invitation"
+                            aria-label={`Revoke invitation for ${emp.full_name}`}
+                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 cursor-pointer disabled:opacity-50"
+                          >
+                            <Ban className="h-4 w-4" />
+                          </button>
+                        )}
                         {(isHrOrOwner || emp.id === me?.id) && (
                           <button
                             type="button"
@@ -613,12 +775,14 @@ export function EmployeesPage() {
                   <Select
                     id="emp-role"
                     value={form.role}
-                    disabled={!isOwner && editing?.role === 'company_owner'}
+                    disabled={editing?.role === 'company_owner' || (!isOwner && editing !== null)}
                     onChange={(e) => setForm({ ...form, role: e.target.value as UserRole })}
                   >
                     <option value="employee">Employee</option>
                     {isOwner && <option value="hr_admin">HR / Admin</option>}
-                    {isOwner && <option value="company_owner">Company Owner</option>}
+                    {editing?.role === 'company_owner' && (
+                      <option value="company_owner">Company Owner</option>
+                    )}
                   </Select>
                 </div>
               </div>
@@ -670,10 +834,10 @@ export function EmployeesPage() {
                 className="mt-0.5 accent-[#FF2D95]"
               />
               <span>
-                Email Supabase sign-in invite to this employee
+                Create a single-use invitation link (and email automatically when configured)
                 {!inviteEnabled && (
                   <span className="block text-[11px] text-[#29101F]/50 dark:text-[#F2C9D8]/50">
-                    Requires server-side <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> to send automated invites.
+                    Requires server-side <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> to issue and activate invitations.
                   </span>
                 )}
               </span>
@@ -768,6 +932,85 @@ export function EmployeesPage() {
                 <div className="text-[#100B13] dark:text-white mt-0.5">{viewing.address}</div>
               </div>
             )}
+          </div>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={Boolean(issuedInvite)}
+        onClose={() => setIssuedInvite(null)}
+        title="Invitation created"
+        description={
+          issuedInvite
+            ? `Single-use ${roleLabel(issuedInvite.role)} invitation for ${issuedInvite.employeeName}`
+            : undefined
+        }
+      >
+        {issuedInvite && (
+          <div className="space-y-4 text-xs sm:text-sm">
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+                issuedInvite.emailSent
+                  ? 'border-emerald-600/25 bg-emerald-500/8 text-emerald-800 dark:text-emerald-200'
+                  : 'border-amber-600/25 bg-amber-500/8 text-amber-900 dark:text-amber-200'
+              }`}
+            >
+              {issuedInvite.emailSent ? (
+                <>
+                  An invitation email was sent to <strong>{issuedInvite.email}</strong>.
+                </>
+              ) : (
+                <>
+                  <strong>Email not sent automatically.</strong>{' '}
+                  {issuedInvite.emailReason ||
+                    'Configure RESEND_API_KEY and INVITE_FROM_EMAIL on the server for automated delivery.'}{' '}
+                  Share the single-use link below directly with <strong>{issuedInvite.email}</strong>.
+                </>
+              )}
+            </div>
+
+            {issuedInvite.inviteUrl && (
+              <div className="space-y-1.5">
+                <Label htmlFor="issued-invite-url">One-time invitation link</Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="issued-invite-url"
+                    readOnly
+                    value={issuedInvite.inviteUrl}
+                    className="font-mono text-xs"
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => void handleCopyInviteUrl()}
+                    className="shrink-0"
+                  >
+                    {copiedInviteUrl ? (
+                      <>
+                        <Check className="h-4 w-4" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        Copy
+                      </>
+                    )}
+                  </Button>
+                </div>
+                <p className="text-[11px] text-[#29101F]/60 dark:text-[#F2C9D8]/60">
+                  For security, this raw link is shown only once.
+                  {issuedInvite.expiresAt
+                    ? ` It expires on ${formatDate(issuedInvite.expiresAt)} and can only be accepted once.`
+                    : ' It can only be accepted once.'}
+                </p>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12">
+              <Button onClick={() => setIssuedInvite(null)}>Done</Button>
+            </div>
           </div>
         )}
       </Dialog>

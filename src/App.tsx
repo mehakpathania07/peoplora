@@ -7,6 +7,7 @@ import { ThemePullCord } from './components/ThemePullCord.tsx';
 import { AppShell } from './components/layout/AppShell.tsx';
 import { AuthPage, type AuthMode } from './pages/AuthPage.tsx';
 import { AuthCallbackPage } from './pages/AuthCallbackPage.tsx';
+import { AcceptInvitePage } from './pages/AcceptInvitePage.tsx';
 import { AboutPage } from './pages/AboutPage.tsx';
 import { INITIAL_CALLBACK_URL, parseAuthCallbackParams } from './lib/authRedirect.ts';
 import { TermsPage } from './pages/TermsPage.tsx';
@@ -50,6 +51,9 @@ function readInitialSnapshot(): HistorySnapshot {
   if (callbackParams.isCallbackPath || callbackParams.hasAuthParams) {
     return { route: 'dashboard', publicRoute: 'auth-callback', overlay: null };
   }
+  if (path === '/accept-invite' || path === '/invite') {
+    return { route: 'dashboard', publicRoute: 'accept-invite', overlay: null };
+  }
   if (path === '/about') return { route: 'dashboard', publicRoute: 'about', overlay: null };
   if (path === '/terms') return { route: 'dashboard', publicRoute: 'terms', overlay: null };
   if (path === '/privacy') return { route: 'dashboard', publicRoute: 'privacy', overlay: null };
@@ -69,6 +73,7 @@ function pathForState(isAuthed: boolean, route: AppRoute['key'], publicRoute: Pu
   if (overlay === 'privacy') return '/privacy';
   if (!isAuthed) {
     if (publicRoute === 'auth-callback') return '/auth/callback';
+    if (publicRoute === 'accept-invite') return '/accept-invite';
     if (publicRoute === 'about') return '/about';
     if (publicRoute === 'terms') return '/terms';
     if (publicRoute === 'privacy') return '/privacy';
@@ -143,7 +148,7 @@ function PeoploraApp() {
   }, [role, route]);
 
   React.useEffect(() => {
-    if (publicRoute === 'auth-callback') return;
+    if (publicRoute === 'auth-callback' || publicRoute === 'accept-invite') return;
     if (isPasswordRecovery) {
       setPublicRoute('reset');
     } else if (user && !workspaceExists && publicRoute !== 'about' && publicRoute !== 'terms' && publicRoute !== 'privacy') {
@@ -272,6 +277,17 @@ function PeoploraApp() {
         onGoToPasswordReset={() => {
           setPublicRoute('reset');
           pushHistory({ route, publicRoute: 'reset', overlay: null }, false);
+        }}
+      />
+    );
+  } else if (publicRoute === 'accept-invite') {
+    viewKey = 'accept-invite';
+    content = (
+      <AcceptInvitePage
+        onGoToSignIn={() => {
+          clearPasswordRecovery();
+          setPublicRoute('login');
+          pushHistory({ route, publicRoute: 'login', overlay: null }, false);
         }}
       />
     );

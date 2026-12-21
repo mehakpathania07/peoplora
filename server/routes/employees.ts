@@ -2,8 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, ApiError, mapDatabaseError } from '../lib/errors.ts';
 import { createId } from '../lib/ids.ts';
-import { createAdminSupabaseClient } from '../lib/supabase.ts';
-import { buildServerAuthRedirectUrl } from '../lib/env.ts';
+import {
+  assertCanInviteRole,
+  deriveInvitationStatus,
+  type InvitationStatus,
+} from '../lib/invitations.ts';
+import { issueEmployeeInvitation } from './invitations.ts';
 import {
   assertNoForbiddenSelfUpdateFields,
   assertNoForbiddenTenantOverride,
@@ -40,7 +44,8 @@ const createEmployeeSchema = z.object({
   full_name: z.string().trim().min(2).max(120),
   email: z.string().trim().email(),
   phone: z.string().trim().max(30).optional().default(''),
-  role: z.enum(['company_owner', 'hr_admin', 'employee']).default('employee'),
+  // Strictly forbid creating additional company_owner accounts via employee creation
+  role: z.enum(['hr_admin', 'employee']).default('employee'),
   department_id: z.string().trim().nullable().optional().default(null),
   designation_id: z.string().trim().nullable().optional().default(null),
   location_id: z.string().trim().nullable().optional().default(null),
@@ -101,19 +106,62 @@ router.get(
     const { data, error } = await query;
     if (error) throw mapDatabaseError(error, 'Failed to load employees.');
 
+    const isHrOrOwner = viewer!.role === 'company_owner' || viewer!.role === 'hr_admin';
+    const inviteByEmployee = new Map<
+      string,
+      { id: string; status: InvitationStatus; expires_at: string }
+    >();
+
+    if (isHrOrOwner) {
+      const { data: inviteRows, error: inviteErr } = await supabase
+        .from('invitations')
+        .select('id, employee_id, status, expires_at, created_at')
+        .eq('company_id', companyId)
+        .order('created_at', { ascending: false });
+
+      if (!inviteErr && inviteRows) {
+        for (const inv of inviteRows) {
+          if (!inviteByEmployee.has(inv.employee_id)) {
+            inviteByEmployee.set(inv.employee_id, {
+              id: inv.id,
+              status: deriveInvitationStatus(inv),
+              expires_at: inv.expires_at,
+            });
+          }
+        }
+      }
+    }
+
     const nameMap = new Map<string, string>();
     for (const row of data || []) {
       nameMap.set(row.id, row.full_name);
     }
 
-    let employees = (data || []).map((row) => ({
-      ...row,
-      department_name: (row as { department?: { name?: string } | null }).department?.name || null,
-      designation_title: (row as { designation?: { title?: string } | null }).designation?.title || null,
-      location_name: (row as { location?: { name?: string } | null }).location?.name || null,
-      shift_name: (row as { shift?: { name?: string } | null }).shift?.name || null,
-      manager_name: row.manager_id ? nameMap.get(row.manager_id) || null : null,
-    }));
+    let employees = (data || []).map((row) => {
+      const latestInvite = isHrOrOwner ? inviteByEmployee.get(row.id) : undefined;
+      const invitationStatus: InvitationStatus | null = isHrOrOwner
+        ? row.auth_user_id
+          ? 'accepted'
+          : latestInvite?.status ?? null
+        : null;
+      return {
+        ...row,
+        department_name: (row as { department?: { name?: string } | null }).department?.name || null,
+        designation_title: (row as { designation?: { title?: string } | null }).designation?.title || null,
+        location_name: (row as { location?: { name?: string } | null }).location?.name || null,
+        shift_name: (row as { shift?: { name?: string } | null }).shift?.name || null,
+        manager_name: row.manager_id ? nameMap.get(row.manager_id) || null : null,
+        ...(isHrOrOwner
+          ? {
+              invitation_status: invitationStatus,
+              pending_invitation_id:
+                !row.auth_user_id && latestInvite?.status === 'pending' ? latestInvite.id : null,
+              invitation_expires_at:
+                !row.auth_user_id && latestInvite ? latestInvite.expires_at : null,
+            }
+          : {}),
+      };
+    });
 
     if (search) {
       employees = employees.filter(
@@ -179,11 +227,18 @@ router.post(
     if (req.body && typeof req.body === 'object' && 'auth_user_id' in req.body) {
       throw new ApiError(403, 'Cannot manually assign auth_user_id.', 'FORBIDDEN_FIELD');
     }
-    const input = createEmployeeSchema.parse(req.body);
-
-    if (input.role !== 'employee' && actor!.role !== 'company_owner') {
-      throw new ApiError(403, 'Only Company Owner can assign Owner or HR/Admin roles.', 'FORBIDDEN');
+    if (req.body && typeof req.body === 'object' && 'role' in req.body) {
+      const requestedRole = String((req.body as { role?: unknown }).role || '');
+      if (requestedRole === 'company_owner' || requestedRole === 'owner') {
+        throw new ApiError(
+          403,
+          'Company Owner accounts cannot be created via employee management.',
+          'FORBIDDEN_INVITE_ROLE'
+        );
+      }
     }
+    const input = createEmployeeSchema.parse(req.body);
+    assertCanInviteRole(actor!.role, input.role);
 
     const normalizedCode = input.employee_code.toUpperCase();
     const normalizedEmail = input.email.toLowerCase();
@@ -219,30 +274,13 @@ router.post(
       throw new ApiError(409, `An employee with email ${normalizedEmail} already exists.`, 'CONFLICT');
     }
 
-    let authUserId: string | null = null;
-    let inviteSent = false;
-    const adminClient = input.send_invite ? createAdminSupabaseClient() : null;
-
-    if (input.send_invite && adminClient) {
-      const inviteRedirect = buildServerAuthRedirectUrl('/auth/callback?type=invite');
-      const inviteResult = await adminClient.auth.admin.inviteUserByEmail(normalizedEmail, {
-        redirectTo: inviteRedirect,
-      });
-      if (inviteResult.error) {
-        console.error('[PEOPLORA Invite Error]', inviteResult.error.message);
-        throw new ApiError(400, 'Could not send account invite email. Please verify the email address.', 'INVITE_ERROR');
-      }
-      authUserId = inviteResult.data.user?.id || null;
-      inviteSent = true;
-    }
-
     const employeeId = createId('emp');
     const { data, error } = await supabase
       .from('employees')
       .insert({
         id: employeeId,
         company_id: company!.id,
-        auth_user_id: authUserId,
+        auth_user_id: null,
         employee_code: normalizedCode,
         full_name: input.full_name,
         email: normalizedEmail,
@@ -263,11 +301,6 @@ router.post(
       .single();
 
     if (error) {
-      if (authUserId && adminClient) {
-        await adminClient.auth.admin.deleteUser(authUserId).catch((cleanupErr) => {
-          console.error('[PEOPLORA Invite Rollback Error]', cleanupErr);
-        });
-      }
       throw mapDatabaseError(error, 'Failed to add employee.');
     }
 
@@ -302,7 +335,50 @@ router.post(
       summary: `Added employee ${input.full_name} (${input.employee_code.toUpperCase()})`,
     });
 
-    res.status(201).json({ employee: data, invite_sent: inviteSent });
+    let inviteSent = false;
+    let inviteUrl: string | null = null;
+    let emailProvider: 'resend' | 'none' = 'none';
+    let emailReason: string | undefined;
+    let inviteError: string | undefined;
+    let invitationRecord: unknown = null;
+
+    if (input.send_invite) {
+      try {
+        const issued = await issueEmployeeInvitation({
+          supabase,
+          companyId: company!.id,
+          companyName: company!.name,
+          actorId: actor!.id,
+          actorRole: actor!.role,
+          employee: data,
+          reqHost: req.headers.host || null,
+        });
+        inviteSent = issued.email_sent;
+        inviteUrl = issued.invite_url;
+        emailProvider = issued.email_provider;
+        emailReason = issued.email_reason;
+        invitationRecord = issued.invitation;
+      } catch (invErr) {
+        inviteError = invErr instanceof Error ? invErr.message : 'Could not create invitation.';
+      }
+    }
+
+    res.status(201).json({
+      employee: {
+        ...data,
+        invitation_status: invitationRecord ? 'pending' : null,
+        pending_invitation_id:
+          invitationRecord && typeof invitationRecord === 'object' && 'id' in invitationRecord
+            ? String((invitationRecord as { id: string }).id)
+            : null,
+      },
+      invite_sent: inviteSent,
+      email_provider: emailProvider,
+      email_reason: emailReason,
+      invite_url: inviteUrl,
+      invitation: invitationRecord,
+      invite_error: inviteError,
+    });
   })
 );
 
@@ -336,7 +412,23 @@ router.patch(
       throw new ApiError(403, 'Cannot modify auth_user_id.', 'FORBIDDEN_FIELD');
     }
     if (isHrOrOwner) {
-      const parsed = hrUpdateEmployeeSchema.parse(req.body);
+      const rawRole =
+        req.body && typeof req.body === 'object' && 'role' in req.body
+          ? String((req.body as { role?: unknown }).role || '')
+          : undefined;
+      if (rawRole === 'company_owner' && existing.role !== 'company_owner' && existing.role !== 'owner') {
+        throw new ApiError(
+          403,
+          'Cannot promote an account to Company Owner.',
+          'FORBIDDEN_ROLE_CHANGE'
+        );
+      }
+      // Allow editing the Owner's own profile without forcing a role change
+      const bodyForParse =
+        rawRole === 'company_owner' && (existing.role === 'company_owner' || existing.role === 'owner')
+          ? { ...(req.body as Record<string, unknown>), role: undefined }
+          : req.body;
+      const parsed = hrUpdateEmployeeSchema.parse(bodyForParse);
       if (parsed.role && parsed.role !== existing.role && actor!.role !== 'company_owner') {
         throw new ApiError(403, 'Only Company Owner can change user roles.', 'FORBIDDEN');
       }

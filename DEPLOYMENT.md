@@ -23,6 +23,8 @@ Open **SQL Editor** in your Supabase dashboard and run each migration file in ex
 7. `supabase/migrations/0007_security_hardening.sql`
 8. `supabase/migrations/0008_auth_and_rls_audit_hardening.sql`
 9. `supabase/migrations/0009_workspace_registration_and_company_owner.sql`
+10. `supabase/migrations/0010_grant_table_privileges.sql`
+11. `supabase/migrations/0011_invitations.sql`
 
 Alternatively, with the Supabase CLI installed locally:
 
@@ -63,8 +65,11 @@ Set these variables in `.env` (for local development), AI Studio Secrets, and Ve
 | `VITE_APP_URL` | Frontend (optional) | Public site origin override for email confirmation & password reset redirects |
 | `SUPABASE_URL` | Backend | Your Supabase Project URL |
 | `SUPABASE_ANON_KEY` | Backend | Your Supabase public anon key |
-| `SUPABASE_SERVICE_ROLE_KEY` | Backend only (optional) | Enables sending Auth invites when adding employees. Never prefix with `VITE_`. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Backend only (required for invites) | Enables server-side invitation verification, activation, and account linking. Never prefix with `VITE_`. |
 | `APP_URL` | Backend | Public site URL used for CORS, email verification, invite, and password-reset redirects |
+| `INVITE_EXPIRY_HOURS` | Backend only (optional) | Single-use invitation expiration window in hours (default `72`, range `1`–`720`) |
+| `RESEND_API_KEY` | Backend only (optional) | Enables sending invitation emails via Resend (`https://api.resend.com/emails`). Never prefix with `VITE_`. |
+| `INVITE_FROM_EMAIL` | Backend only (optional) | Verified sender email address for invitation emails (e.g., `PEOPLORA <invites@yourdomain.com>`) |
 
 ## 5. Local Development & Verification
 

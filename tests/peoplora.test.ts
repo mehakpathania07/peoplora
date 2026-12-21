@@ -22,6 +22,16 @@ import {
   resolveAuthBaseUrl,
 } from '../src/lib/authRedirect.ts';
 import { formatINR, roleLabel } from '../src/lib/utils.ts';
+import {
+  assertCanInviteRole,
+  buildAcceptInviteUrl,
+  computeInvitationExpiry,
+  deriveInvitationStatus,
+  generateInvitationToken,
+  hashInvitationToken,
+  isValidInvitationTokenFormat,
+  maskEmail,
+} from '../server/lib/invitations.ts';
 import { createApiApp } from '../server/app.ts';
 import type { Company, Employee, UserRole } from '../src/types/index.ts';
 
@@ -354,6 +364,9 @@ test('email verification and reset redirect URLs never leak localhost in product
     SUPABASE_URL: '',
     SUPABASE_ANON_KEY: '',
     SUPABASE_SERVICE_ROLE_KEY: '',
+    INVITE_EXPIRY_HOURS: 72,
+    RESEND_API_KEY: '',
+    INVITE_FROM_EMAIL: '',
   };
 
   // Production with valid APP_URL
@@ -535,12 +548,63 @@ test('Express API enforces auth after logout, security headers, safe CORS, and c
       { method: 'GET', path: '/api/audit-logs' },
       { method: 'GET', path: '/api/consents/me' },
       { method: 'GET', path: '/api/notifications' },
+      { method: 'GET', path: '/api/invitations' },
+      { method: 'POST', path: '/api/invitations' },
+      { method: 'POST', path: '/api/invitations/inv_test/revoke' },
     ];
 
     for (const req of protectedRequests) {
       const res = await fetch(`${baseUrl}${req.path}`, { method: req.method });
       assert.equal(res.status, 401, `Expected 401 for unauthenticated ${req.method} ${req.path}`);
     }
+
+    // Config status exposes boolean inviteEmailConfigured without leaking email/server secrets
+    assert.equal(typeof statusJson.inviteEmailConfigured, 'boolean');
+    assert.equal('RESEND_API_KEY' in statusJson, false);
+    assert.equal('resendApiKey' in statusJson, false);
+
+    // Public invitation verify rejects missing or malformed tokens cleanly
+    const verifyMissingRes = await fetch(`${baseUrl}/api/invitations/verify`);
+    assert.equal(verifyMissingRes.status, 400);
+    const verifyShortRes = await fetch(`${baseUrl}/api/invitations/verify?token=abc`);
+    assert.equal(verifyShortRes.status, 400);
+
+    // Public invitation accept rejects weak password, mismatched confirmation, and malformed token
+    const acceptWeakRes = await fetch(`${baseUrl}/api/invitations/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: generateInvitationToken(),
+        email: 'user@company.in',
+        password: '123',
+        confirm_password: '123',
+      }),
+    });
+    assert.equal(acceptWeakRes.status, 400);
+
+    const acceptMismatchRes = await fetch(`${baseUrl}/api/invitations/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: generateInvitationToken(),
+        email: 'user@company.in',
+        password: 'StrongPassword123',
+        confirm_password: 'DifferentPassword123',
+      }),
+    });
+    assert.equal(acceptMismatchRes.status, 400);
+
+    const acceptBadTokenRes = await fetch(`${baseUrl}/api/invitations/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: 'short-bad-token',
+        email: 'user@company.in',
+        password: 'StrongPassword123',
+        confirm_password: 'StrongPassword123',
+      }),
+    });
+    assert.equal(acceptBadTokenRes.status, 400);
 
     // Empty Bearer token must also fail with 401
     const emptyBearerRes = await fetch(`${baseUrl}/api/auth/me`, {
@@ -552,4 +616,90 @@ test('Express API enforces auth after logout, security headers, safe CORS, and c
       server.close((err) => (err ? reject(err) : resolve()))
     );
   }
+});
+
+test('invitation tokens are CSPRNG, hashed with SHA-256, and enforce strict expiry statuses', () => {
+  const tokA = generateInvitationToken();
+  const tokB = generateInvitationToken();
+  assert.notEqual(tokA, tokB);
+  assert.equal(isValidInvitationTokenFormat(tokA), true);
+  assert.equal(isValidInvitationTokenFormat('short'), false);
+  assert.equal(isValidInvitationTokenFormat(`${tokA}!$%`), false);
+
+  const hashA = hashInvitationToken(tokA);
+  const hashB = hashInvitationToken(tokB);
+  assert.match(hashA, /^[0-9a-f]{64}$/);
+  assert.notEqual(hashA, tokA);
+  assert.notEqual(hashA, hashB);
+  assert.equal(hashInvitationToken(tokA), hashA);
+
+  const now = Date.parse('2026-12-21T10:00:00Z');
+  const futureIso = computeInvitationExpiry(24, now);
+  assert.equal(Date.parse(futureIso) - now, 24 * 3_600_000);
+  // Out-of-range expiry safely falls back to 72 hours
+  const clampedIso = computeInvitationExpiry(9999, now);
+  assert.equal(Date.parse(clampedIso) - now, 72 * 3_600_000);
+
+  assert.equal(deriveInvitationStatus({ status: 'pending', expires_at: futureIso }, now), 'pending');
+  assert.equal(
+    deriveInvitationStatus({ status: 'pending', expires_at: '2026-12-21T09:59:59Z' }, now),
+    'expired'
+  );
+  assert.equal(deriveInvitationStatus({ status: 'accepted', expires_at: futureIso }, now), 'accepted');
+  assert.equal(deriveInvitationStatus({ status: 'revoked', expires_at: futureIso }, now), 'revoked');
+});
+
+test('invitation role hierarchy strictly blocks company_owner invites and privilege escalation', () => {
+  // Company Owner can invite hr_admin or employee, NEVER company_owner
+  assert.equal(assertCanInviteRole('company_owner', 'hr_admin'), 'hr_admin');
+  assert.equal(assertCanInviteRole('company_owner', 'employee'), 'employee');
+  assert.equal(assertCanInviteRole('owner', 'hr_admin'), 'hr_admin');
+
+  for (const forbiddenTarget of ['company_owner', 'owner']) {
+    assert.throws(
+      () => assertCanInviteRole('company_owner', forbiddenTarget),
+      (err: unknown) =>
+        err instanceof ApiError && err.statusCode === 403 && err.code === 'FORBIDDEN_INVITE_ROLE'
+    );
+  }
+
+  // HR/Admin can invite employee only — never hr_admin or company_owner
+  assert.equal(assertCanInviteRole('hr_admin', 'employee'), 'employee');
+  for (const forbiddenTarget of ['hr_admin', 'company_owner', 'owner']) {
+    assert.throws(
+      () => assertCanInviteRole('hr_admin', forbiddenTarget),
+      (err: unknown) =>
+        err instanceof ApiError && err.statusCode === 403 && err.code === 'FORBIDDEN_INVITE_ROLE'
+    );
+  }
+
+  // Regular Employee cannot invite anyone and is blocked from HR/Owner middleware
+  assert.throws(
+    () => assertCanInviteRole('employee', 'employee'),
+    (err: unknown) => err instanceof ApiError && err.statusCode === 403
+  );
+  const empBlockedErr = runMiddleware(requireRole('company_owner', 'hr_admin'), {
+    auth: {
+      userId: 'usr_emp',
+      email: 'emp@test.in',
+      emailVerified: true,
+      accessToken: 'tok',
+      supabase: {} as never,
+      employee: makeEmployee('employee'),
+      company: makeCompany(),
+    },
+  });
+  assert.ok(empBlockedErr instanceof ApiError);
+  assert.equal(empBlockedErr.statusCode, 403);
+});
+
+test('invitation email masking and link builder avoid PII leaks and unsafe hosts', () => {
+  assert.equal(maskEmail('mehak@company.in'), 'm***k@company.in');
+  assert.equal(maskEmail('ab@company.in'), 'a***@company.in');
+  assert.equal(maskEmail('invalid'), '***');
+
+  const tok = generateInvitationToken();
+  const validUrl = buildAcceptInviteUrl(tok, 'app.peoplora.in');
+  assert.ok(validUrl && validUrl.includes('/accept-invite?token='));
+  assert.equal(buildAcceptInviteUrl(tok, 'evil.com/path?x=1'), validUrl);
 });

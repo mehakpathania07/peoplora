@@ -55,40 +55,86 @@ function PeoploraBrandPanel() {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.45, ease: IOS_EASE }}
       aria-label="PEOPLORA"
-      className="relative overflow-hidden rounded-3xl border border-[#29101F]/10 dark:border-[#F2C9D8]/14 px-7 py-10 sm:px-10 sm:py-12 lg:px-12 lg:py-16 flex flex-col justify-center bg-gradient-to-br from-white/80 via-[#F8EDF2]/88 to-[#F2C9D8]/40 dark:from-[#29101F]/90 dark:via-[#1B0D19]/92 dark:to-[#100B13] shadow-[0_18px_50px_-28px_rgba(41,16,31,0.18)] dark:shadow-[0_24px_64px_-24px_rgba(0,0,0,0.6)] backdrop-blur-xl"
+      className={[
+        'relative overflow-hidden rounded-3xl flex flex-col justify-center md:justify-between md:h-full',
+        'px-7 py-9 sm:px-9 sm:py-10 md:px-10 md:py-11 lg:px-12 lg:py-14 xl:px-14 xl:py-16',
+        // Mobile: preserve compact translucent Liquid Glass card matching light/dark theme
+        'border border-[#29101F]/10 dark:border-[#F2C9D8]/16',
+        'bg-gradient-to-br from-white/86 via-[#F8EDF2]/88 to-[#F2C9D8]/45 dark:from-[#2D1124]/92 dark:via-[#1C0B20]/94 dark:to-[#100814]',
+        'shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_16px_44px_-26px_rgba(41,16,31,0.2)] dark:shadow-[inset_0_1px_0_rgba(242,201,216,0.18),0_22px_56px_-22px_rgba(0,0,0,0.65)]',
+        'backdrop-blur-md md:backdrop-blur-none',
+        // Desktop: rich full-height burgundy, plum, midnight purple & warm pink Liquid Glass showcase
+        'peoplora-brand-liquid md:border-white/15 dark:md:border-[#F2C9D8]/20',
+      ].join(' ')}
     >
-      {/* Subtle ambient tints — restrained and calm */}
+      {/* Subtle GPU-composited drifting ambient glows */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-20 -left-20 w-56 h-56 rounded-full bg-[#FF2D95]/10 dark:bg-[#FF2D95]/18 blur-3xl"
+        className="pointer-events-none liquid-orb-primary absolute -top-24 -left-20 w-56 h-56 md:w-80 md:h-80 lg:w-96 lg:h-96 rounded-full bg-[#FF2D95]/12 md:bg-[#FF4FA3]/24 blur-3xl"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -bottom-24 -right-16 w-60 h-60 rounded-full bg-[#007BA7]/10 dark:bg-[#007BA7]/20 blur-3xl"
+        className="pointer-events-none liquid-orb-secondary absolute -bottom-24 -right-16 w-56 h-56 md:w-80 md:h-80 lg:w-[26rem] lg:h-[26rem] rounded-full bg-[#007BA7]/10 md:bg-[#8E2A6E]/38 blur-3xl"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/80 dark:via-[#F2C9D8]/35 to-transparent"
+        className="hidden md:block pointer-events-none absolute top-1/3 right-[-12%] w-64 h-64 rounded-full bg-[#4A1C59]/36 blur-3xl"
       />
 
-      <div className="relative z-10 max-w-sm space-y-5 lg:space-y-6">
-        <div className="space-y-2">
-          <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.4rem] font-extrabold tracking-[-0.03em] leading-none text-[#100B13] dark:text-white">
+      {/* Architectural Liquid Glass specular reflections (desktop only) */}
+      <div
+        aria-hidden="true"
+        className="hidden md:block pointer-events-none absolute -top-24 right-[-18%] w-[26rem] h-[26rem] rounded-[56px] rotate-12 border border-white/12 bg-gradient-to-br from-white/[0.08] via-white/[0.02] to-transparent"
+      />
+      <div
+        aria-hidden="true"
+        className="hidden md:block pointer-events-none absolute -bottom-28 left-[-14%] w-[22rem] h-[22rem] rounded-[48px] -rotate-12 border border-[#F2C9D8]/12 bg-gradient-to-tr from-[#FF4FA3]/[0.08] via-white/[0.03] to-transparent"
+      />
+
+      {/* Crisp top specular edge reflection */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/85 md:via-[#FFE2EE]/55 to-transparent"
+      />
+
+      {/* Top Glass Monogram Anchor — desktop only so mobile stays compact & unchanged */}
+      <div className="hidden md:flex relative z-10 items-center gap-3.5">
+        <div
+          aria-hidden="true"
+          className="h-12 w-12 rounded-2xl flex items-center justify-center border border-white/22 bg-gradient-to-br from-white/18 via-white/8 to-[#FF4FA3]/14 shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_12px_28px_-14px_rgba(0,0,0,0.45)] backdrop-blur-md"
+        >
+          <span className="font-display text-2xl font-extrabold leading-none tracking-tight text-white">
+            P
+          </span>
+        </div>
+        <span className="h-px flex-1 max-w-[96px] bg-gradient-to-r from-[#FFE2EE]/35 to-transparent" />
+      </div>
+
+      {/* Focal Brand Identity */}
+      <div className="relative z-10 max-w-md space-y-4 sm:space-y-5 md:space-y-6 lg:space-y-7 md:my-auto md:py-10">
+        <div className="space-y-2 md:space-y-3">
+          <h1 className="font-display text-[2.35rem] sm:text-5xl md:text-[3.25rem] lg:text-[3.9rem] xl:text-[4.35rem] font-extrabold tracking-[-0.035em] leading-[0.98] text-[#100B13] dark:text-white md:text-white">
             PEOPLORA
           </h1>
-          <p className="text-sm sm:text-base font-medium italic tracking-wide text-[#b01b67] dark:text-[#F2C9D8]">
+          <p className="text-sm sm:text-base lg:text-lg font-medium italic tracking-[0.02em] text-[#b01b67] dark:text-[#F2C9D8] md:text-[#F6C8DB]">
             People. Purpose. Progress.
           </p>
         </div>
 
         <div
           aria-hidden="true"
-          className="h-px w-12 bg-gradient-to-r from-[#FF2D95]/70 to-[#007BA7]/40"
+          className="h-px w-14 md:w-20 bg-gradient-to-r from-[#FF2D95]/75 md:from-[#FF6BB3]/90 via-[#F2C9D8]/60 to-transparent"
         />
 
-        <p className="text-[15px] sm:text-base lg:text-[17px] leading-relaxed font-normal text-[#29101F]/78 dark:text-[#F6F1F3]/78">
+        <p className="text-[15px] sm:text-base md:text-[17px] lg:text-[19px] leading-[1.6] font-normal text-[#29101F]/80 dark:text-[#F6F1F3]/82 md:text-[#F9EEF3]/86 max-w-[34ch]">
           Building better workplaces through simpler people management.
         </p>
+      </div>
+
+      {/* Quiet bottom glass anchor on desktop for balanced full-height composition */}
+      <div className="hidden md:flex relative z-10 items-center justify-between pt-6 border-t border-white/12 text-xs tracking-wide text-[#F2C9D8]/70">
+        <span>People. Purpose. Progress.</span>
+        <span className="tabular-nums">© {new Date().getFullYear()}</span>
       </div>
     </motion.section>
   );
@@ -365,20 +411,20 @@ export function AuthPage({
   const needsSetup = !configured;
 
   return (
-    <div className="min-h-screen peoplora-canvas flex items-center justify-center px-4 py-8 sm:px-8 sm:py-10 pr-10 sm:pr-14 lg:px-12 lg:pr-16">
-      <div className="w-full max-w-5xl grid grid-cols-1 md:grid-cols-12 gap-6 lg:gap-10 items-stretch">
-        {/* LEFT SIDE — Minimal PEOPLORA Branding */}
-        <div className="md:col-span-5 flex flex-col">
+    <div className="min-h-[100dvh] peoplora-canvas flex items-center justify-center px-4 sm:px-8 lg:px-10 xl:px-14 pt-[max(4rem,calc(env(safe-area-inset-top)+3rem))] md:pt-[max(2rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] overflow-x-clip">
+      <div className="w-full max-w-6xl xl:max-w-[1280px] grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6 lg:gap-8 xl:gap-10 items-stretch md:min-h-[min(calc(100dvh-4.5rem),700px)] lg:min-h-[min(calc(100dvh-4.5rem),760px)]">
+        {/* LEFT SIDE — Full-height Liquid Glass Branding on Desktop, Compact on Mobile */}
+        <div className="md:col-span-5 lg:col-span-6 flex flex-col min-w-0">
           <PeoploraBrandPanel />
         </div>
 
-        {/* RIGHT SIDE — Clean Authentication Card */}
+        {/* RIGHT SIDE — Clean Liquid Glass Authentication Card */}
         <motion.section
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, delay: 0.05, ease: IOS_EASE }}
           aria-label="Authentication"
-          className="md:col-span-7 rounded-3xl border border-[#29101F]/10 dark:border-[#F2C9D8]/14 bg-white/88 dark:bg-[#160D19]/90 backdrop-blur-xl shadow-[0_18px_50px_-28px_rgba(41,16,31,0.18)] dark:shadow-[0_24px_64px_-24px_rgba(0,0,0,0.62)] p-6 sm:p-8 lg:p-10 flex flex-col justify-center"
+          className="md:col-span-7 lg:col-span-6 min-w-0 rounded-3xl glass-panel p-6 sm:p-8 lg:p-10 xl:p-12 flex flex-col justify-center"
         >
           <div className="w-full max-w-md mx-auto">
             {/* Two Clear Animated Tabs: Sign In / Create Account */}
@@ -386,7 +432,7 @@ export function AuthPage({
               <div
                 role="tablist"
                 aria-label="Authentication mode"
-                className="mb-6 grid grid-cols-2 p-1 rounded-xl bg-[#F6F1F3] dark:bg-[#29101F]/80 border border-[#29101F]/8 dark:border-[#F2C9D8]/10"
+                className="mb-6 grid grid-cols-2 p-1 rounded-2xl bg-[#F6F1F3]/85 dark:bg-[#29101F]/70 border border-[#29101F]/8 dark:border-[#F2C9D8]/12 shadow-[inset_0_1px_2px_rgba(41,16,31,0.06)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.28)]"
               >
                 {(
                   [
@@ -402,17 +448,17 @@ export function AuthPage({
                       role="tab"
                       aria-selected={active}
                       onClick={() => switchMode(tab.key)}
-                      className={`relative py-2.5 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      className={`relative min-h-[40px] py-2.5 px-3 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap active:scale-[0.98] cursor-pointer ${
                         active
                           ? 'text-[#100B13] dark:text-white'
-                          : 'text-[#29101F]/60 dark:text-[#F2C9D8]/60 hover:text-[#100B13] dark:hover:text-white'
+                          : 'text-[#29101F]/62 dark:text-[#F2C9D8]/65 hover:text-[#100B13] dark:hover:text-white'
                       }`}
                     >
                       {active && (
                         <motion.span
                           layoutId="auth-mode-indicator"
                           transition={IOS_SPRING}
-                          className="absolute inset-0 rounded-lg bg-white dark:bg-[#100B13] shadow-xs border border-[#29101F]/5 dark:border-[#F2C9D8]/10"
+                          className="absolute inset-0 rounded-xl bg-white dark:bg-[#100B13] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_2px_8px_-2px_rgba(41,16,31,0.12)] dark:shadow-[inset_0_1px_0_rgba(242,201,216,0.14),0_2px_8px_-2px_rgba(0,0,0,0.45)] border border-[#29101F]/6 dark:border-[#F2C9D8]/14"
                         />
                       )}
                       <span className="relative z-10">{tab.label}</span>
@@ -450,7 +496,7 @@ export function AuthPage({
                 {needsSetup && (
                   <div className="mb-4 rounded-xl border border-amber-600/25 bg-amber-500/8 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-start justify-between gap-3">
                     <span>
-                      <strong>Setup needed:</strong> Connect Supabase variables and apply migrations <code className="font-mono">0001</code>–<code className="font-mono">0009</code>.
+                      <strong>Setup needed:</strong> Connect Supabase variables and apply migrations <code className="font-mono">0001</code>–<code className="font-mono">0011</code>.
                     </span>
                     <button
                       type="button"
@@ -480,7 +526,7 @@ export function AuthPage({
                       <div
                         role="radiogroup"
                         aria-label="Account role"
-                        className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F6F1F3]/90 dark:bg-[#29101F]/65 border border-[#29101F]/8 dark:border-[#F2C9D8]/10"
+                        className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[#F6F1F3]/88 dark:bg-[#29101F]/65 border border-[#29101F]/8 dark:border-[#F2C9D8]/12 shadow-[inset_0_1px_2px_rgba(41,16,31,0.05)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.28)]"
                       >
                         {ROLE_OPTIONS.map((opt) => {
                           const active = selectedRole === opt.value;
@@ -494,17 +540,17 @@ export function AuthPage({
                                 setSelectedRole(opt.value);
                                 setError('');
                               }}
-                              className={`relative py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-medium transition-colors text-center leading-tight cursor-pointer ${
+                              className={`relative min-h-[42px] sm:min-h-[36px] py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-medium transition-colors text-center leading-tight active:scale-[0.97] cursor-pointer ${
                                 active
                                   ? 'text-white'
-                                  : 'text-[#29101F]/70 dark:text-[#F2C9D8]/70 hover:text-[#100B13] dark:hover:text-white'
+                                  : 'text-[#29101F]/72 dark:text-[#F2C9D8]/72 hover:text-[#100B13] dark:hover:text-white'
                               }`}
                             >
                               {active && (
                                 <motion.span
                                   layoutId="login-role-pill"
                                   transition={IOS_SPRING}
-                                  className="absolute inset-0 rounded-lg bg-[#29101F] dark:bg-[#FF2D95] shadow-xs"
+                                  className="absolute inset-0 rounded-xl bg-gradient-to-b from-[#3A162D] to-[#220C1A] dark:from-[#FF3D9E] dark:to-[#E21E80] shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_6px_16px_-8px_rgba(41,16,31,0.45)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_6px_16px_-8px_rgba(255,45,149,0.55)]"
                                 />
                               )}
                               <span className="relative z-10">{opt.label}</span>
@@ -581,6 +627,13 @@ export function AuthPage({
 
                 {mode === 'signup' && (
                   <form onSubmit={handleSignup} className="space-y-4">
+                    <div className="rounded-xl border border-[#29101F]/10 dark:border-[#F2C9D8]/14 bg-[#F6F1F3]/70 dark:bg-[#29101F]/40 px-3.5 py-2.5 text-xs text-[#29101F]/76 dark:text-[#F2C9D8]/76 leading-relaxed">
+                      <strong className="text-[#100B13] dark:text-white">Company Owners only:</strong>{' '}
+                      Create a new workspace for your organization here.{' '}
+                      <span className="text-[#29101F]/65 dark:text-[#F2C9D8]/65">
+                        HR / Admin and Employees join using an invitation link sent by their Company Owner or HR team.
+                      </span>
+                    </div>
                     {/* Account Details Section */}
                     <div className="space-y-3">
                       <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#29101F]/50 dark:text-[#F2C9D8]/50">

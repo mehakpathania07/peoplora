@@ -4,7 +4,7 @@ import { cn } from '../../lib/utils.ts';
 export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn('glass-panel rounded-xl text-[#100B13] dark:text-[#F6F1F3]', className)}
+      className={cn('glass-panel rounded-2xl text-[#100B13] dark:text-[#F6F1F3]', className)}
       {...props}
     />
   );

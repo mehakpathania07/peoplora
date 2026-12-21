@@ -77,13 +77,15 @@ export default defineConfig(() => {
                 url.hostname.endsWith('.supabase.in'),
               handler: 'NetworkOnly',
             },
-            // Never cache email verification / password reset callback navigations
+            // Never cache email verification / password reset / invite callback navigations
             {
               urlPattern: ({url}) =>
                 url.pathname.startsWith('/auth/callback') ||
                 url.pathname.startsWith('/auth/confirm') ||
                 url.pathname.startsWith('/verify-email') ||
-                url.pathname.startsWith('/reset-password'),
+                url.pathname.startsWith('/reset-password') ||
+                url.pathname.startsWith('/accept-invite') ||
+                url.pathname.startsWith('/invite'),
               handler: 'NetworkOnly',
             },
             // Page navigations: always hit network when online, show branded offline.html when offline

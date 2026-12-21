@@ -58,7 +58,7 @@ export function PWAStatusBanner() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 12 }}
           transition={{ duration: 0.22, ease: IOS_EASE }}
-          className="fixed bottom-20 lg:bottom-4 left-4 right-4 sm:right-auto z-50 flex items-center gap-2.5 rounded-xl border border-amber-500/35 bg-[#29101F]/95 text-[#F6F1F3] px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md"
+          className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] lg:bottom-5 left-4 right-4 sm:right-auto z-50 flex items-center gap-2.5 rounded-2xl border border-amber-500/35 bg-[#29101F]/92 text-[#F6F1F3] px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md"
         >
           <WifiOff className="h-4 w-4 text-amber-400 shrink-0" />
           <span>You are offline. Reconnect to access live workspace records.</span>
@@ -74,7 +74,7 @@ export function PWAStatusBanner() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 12 }}
           transition={{ duration: 0.22, ease: IOS_EASE }}
-          className="fixed bottom-20 lg:bottom-4 left-4 right-4 sm:right-auto z-50 flex items-center justify-between gap-3 rounded-xl border border-[#F2C9D8]/20 bg-[#29101F]/96 text-[#F6F1F3] px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md"
+          className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] lg:bottom-5 left-4 right-4 sm:right-auto z-50 flex items-center justify-between gap-3 rounded-2xl border border-[#F2C9D8]/22 bg-[#29101F]/94 text-[#F6F1F3] px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md"
         >
           <div className="flex items-center gap-2">
             <RefreshCw className="h-3.5 w-3.5 text-[#FF2D95] shrink-0" />

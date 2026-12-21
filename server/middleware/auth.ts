@@ -204,6 +204,13 @@ export async function requireSupabaseUser(req: Request, _res: Response, next: Ne
 
     if (empError) {
       console.error('[PEOPLORA Auth Lookup Error - employee]', empError.code, empError.message);
+      if (empError.code === '42501') {
+        throw new ApiError(
+          503,
+          'Workspace database permissions are missing. Please run migration 0010_grant_table_privileges.sql in your Supabase SQL Editor and try again.',
+          'DATABASE_PERMISSION_ERROR'
+        );
+      }
       throw new ApiError(503, 'Unable to verify your workspace right now. Please try again.', 'DATABASE_UNAVAILABLE');
     }
 
@@ -216,6 +223,13 @@ export async function requireSupabaseUser(req: Request, _res: Response, next: Ne
         .maybeSingle();
       if (cmpError) {
         console.error('[PEOPLORA Auth Lookup Error - company]', cmpError.code, cmpError.message);
+        if (cmpError.code === '42501') {
+          throw new ApiError(
+            503,
+            'Workspace database permissions are missing. Please run migration 0010_grant_table_privileges.sql in your Supabase SQL Editor and try again.',
+            'DATABASE_PERMISSION_ERROR'
+          );
+        }
         throw new ApiError(503, 'Unable to load your company workspace right now. Please try again.', 'DATABASE_UNAVAILABLE');
       }
       companyRow = (companyData as Company | null) ?? null;

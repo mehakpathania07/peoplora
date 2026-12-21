@@ -30,3 +30,11 @@ export const IOS_MODAL_SPRING: Transition = {
   damping: 32,
   mass: 0.85,
 };
+
+export const IOS_SHEET_SPRING: Transition = {
+  type: 'spring',
+  stiffness: 360,
+  damping: 36,
+  mass: 0.9,
+};
+
