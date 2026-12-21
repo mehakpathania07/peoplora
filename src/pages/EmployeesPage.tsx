@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { Plus, Search, Users, Eye, Pencil, UserCheck, UserX, Mail, Ban, Copy, Check } from 'lucide-react';
+import { Plus, Search, Users, Eye, Pencil, UserCheck, UserX, Mail, Ban, Copy, Check, MessageCircle } from 'lucide-react';
 import type { Department, Designation, Employee, EmploymentType, InvitationStatus, Location, Shift, UserRole } from '../types/index.ts';
 import { useAuth } from '../hooks/useAuth.tsx';
 import { apiFetch } from '../lib/api.ts';
+import { buildWhatsAppInviteShareUrl } from '../lib/inviteShare.ts';
 import { employmentTypeLabel, formatDate, getErrorMessage, roleLabel, todayIsoDate } from '../lib/utils.ts';
 import { Button } from '../components/ui/button.tsx';
 import { Card } from '../components/ui/card.tsx';
@@ -102,7 +103,7 @@ const emptyForm = {
 };
 
 export function EmployeesPage() {
-  const { role: myRole, employee: me, inviteEnabled } = useAuth();
+  const { role: myRole, employee: me, company, inviteEnabled } = useAuth();
   const { showSuccess, showError } = useToast();
   const isHrOrOwner = myRole === 'company_owner' || myRole === 'hr_admin';
   const isOwner = myRole === 'company_owner';
@@ -352,12 +353,32 @@ export function EmployeesPage() {
   };
 
   const handleCopyInviteUrl = async () => {
-    if (!issuedInvite?.inviteUrl) return;
+    const url = issuedInvite?.inviteUrl;
+    if (!url) return;
     try {
-      await navigator.clipboard.writeText(issuedInvite.inviteUrl);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
       setCopiedInviteUrl(true);
       showSuccess('Invitation link copied to clipboard.');
     } catch {
+      try {
+        const inputEl = document.getElementById('issued-invite-url') as HTMLInputElement | null;
+        if (inputEl) {
+          inputEl.focus();
+          inputEl.select();
+          const ok = document.execCommand('copy');
+          if (ok) {
+            setCopiedInviteUrl(true);
+            showSuccess('Invitation link copied to clipboard.');
+            return;
+          }
+        }
+      } catch {
+        // Fall through to manual guidance
+      }
       showError('Could not copy automatically. Please select and copy the link manually.');
     }
   };
@@ -834,7 +855,7 @@ export function EmployeesPage() {
                 className="mt-0.5 accent-[#FF2D95]"
               />
               <span>
-                Create a single-use invitation link (and email automatically when configured)
+                Generate a single-use invitation link (email is also sent when available)
                 {!inviteEnabled && (
                   <span className="block text-[11px] text-[#29101F]/50 dark:text-[#F2C9D8]/50">
                     Requires server-side <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> to issue and activate invitations.
@@ -939,80 +960,112 @@ export function EmployeesPage() {
       <Dialog
         open={Boolean(issuedInvite)}
         onClose={() => setIssuedInvite(null)}
-        title="Invitation created"
+        title="Invitation link ready"
         description={
           issuedInvite
             ? `Single-use ${roleLabel(issuedInvite.role)} invitation for ${issuedInvite.employeeName}`
             : undefined
         }
       >
-        {issuedInvite && (
-          <div className="space-y-4 text-xs sm:text-sm">
-            <div
-              className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
-                issuedInvite.emailSent
-                  ? 'border-emerald-600/25 bg-emerald-500/8 text-emerald-800 dark:text-emerald-200'
-                  : 'border-amber-600/25 bg-amber-500/8 text-amber-900 dark:text-amber-200'
-              }`}
-            >
-              {issuedInvite.emailSent ? (
-                <>
-                  An invitation email was sent to <strong>{issuedInvite.email}</strong>.
-                </>
-              ) : (
-                <>
-                  <strong>Email not sent automatically.</strong>{' '}
-                  {issuedInvite.emailReason ||
-                    'Configure RESEND_API_KEY and INVITE_FROM_EMAIL on the server for automated delivery.'}{' '}
-                  Share the single-use link below directly with <strong>{issuedInvite.email}</strong>.
-                </>
-              )}
-            </div>
+        {issuedInvite && (() => {
+          const expiresLabel = issuedInvite.expiresAt ? formatDate(issuedInvite.expiresAt) : null;
+          const whatsappUrl = issuedInvite.inviteUrl
+            ? buildWhatsAppInviteShareUrl({
+                employeeName: issuedInvite.employeeName,
+                companyName: company?.name,
+                roleLabelText: roleLabel(issuedInvite.role),
+                inviteUrl: issuedInvite.inviteUrl,
+                expiresDate: expiresLabel,
+              })
+            : null;
 
-            {issuedInvite.inviteUrl && (
-              <div className="space-y-1.5">
-                <Label htmlFor="issued-invite-url">One-time invitation link</Label>
-                <div className="flex gap-2">
-                  <Input
-                    id="issued-invite-url"
-                    readOnly
-                    value={issuedInvite.inviteUrl}
-                    className="font-mono text-xs"
-                    onFocus={(e) => e.currentTarget.select()}
-                  />
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => void handleCopyInviteUrl()}
-                    className="shrink-0"
-                  >
-                    {copiedInviteUrl ? (
-                      <>
-                        <Check className="h-4 w-4" />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-4 w-4" />
-                        Copy
-                      </>
-                    )}
-                  </Button>
-                </div>
-                <p className="text-[11px] text-[#29101F]/60 dark:text-[#F2C9D8]/60">
-                  For security, this raw link is shown only once.
-                  {issuedInvite.expiresAt
-                    ? ` It expires on ${formatDate(issuedInvite.expiresAt)} and can only be accepted once.`
-                    : ' It can only be accepted once.'}
-                </p>
+          return (
+            <div className="space-y-4 text-xs sm:text-sm">
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+                  issuedInvite.emailSent
+                    ? 'border-emerald-600/25 bg-emerald-500/8 text-emerald-800 dark:text-emerald-200'
+                    : 'border-amber-600/25 bg-amber-500/8 text-amber-900 dark:text-amber-200'
+                }`}
+              >
+                {issuedInvite.emailSent ? (
+                  <>
+                    <strong>Email sent</strong> to <strong>{issuedInvite.email}</strong>. You can
+                    also copy or share the same single-use link below.
+                  </>
+                ) : (
+                  <>
+                    <strong>Invitation link created (email not sent).</strong>{' '}
+                    {issuedInvite.emailReason
+                      ? `${issuedInvite.emailReason} `
+                      : 'Email delivery is unavailable right now. '}
+                    The invitation is still active—copy or share the link below directly with{' '}
+                    <strong>{issuedInvite.email}</strong>.
+                  </>
+                )}
               </div>
-            )}
 
-            <div className="flex justify-end pt-2 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12">
-              <Button onClick={() => setIssuedInvite(null)}>Done</Button>
+              {issuedInvite.inviteUrl && (
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="issued-invite-url">Single-use invitation URL</Label>
+                    <Input
+                      id="issued-invite-url"
+                      readOnly
+                      value={issuedInvite.inviteUrl}
+                      className="font-mono text-xs"
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => void handleCopyInviteUrl()}
+                      className="w-full"
+                    >
+                      {copiedInviteUrl ? (
+                        <>
+                          <Check className="h-4 w-4" />
+                          Copied Link
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-4 w-4" />
+                          Copy Invitation Link
+                        </>
+                      )}
+                    </Button>
+
+                    {whatsappUrl && (
+                      <a
+                        href={whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-2 rounded-xl h-10 px-4 text-xs sm:text-sm font-medium bg-[#1f8a4c] hover:bg-[#19723f] text-white transition-colors shadow-[0_6px_16px_-8px_rgba(31,138,76,0.5)] active:scale-[0.98]"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        Share via WhatsApp
+                      </a>
+                    )}
+                  </div>
+
+                  <p className="text-[11px] leading-relaxed text-[#29101F]/62 dark:text-[#F2C9D8]/62">
+                    Status remains <strong>Pending</strong> until {issuedInvite.employeeName} verifies
+                    their work email, creates a password, and activates their account. This raw link
+                    is shown only once
+                    {expiresLabel ? ` and expires on ${expiresLabel}.` : '.'}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex justify-end pt-2 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12">
+                <Button onClick={() => setIssuedInvite(null)}>Done</Button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </Dialog>
 
       <ConfirmDialog

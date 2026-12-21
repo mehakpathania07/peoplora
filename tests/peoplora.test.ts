@@ -32,6 +32,7 @@ import {
   isValidInvitationTokenFormat,
   maskEmail,
 } from '../server/lib/invitations.ts';
+import { buildWhatsAppInviteShareUrl, isSafeHttpUrl } from '../src/lib/inviteShare.ts';
 import { createApiApp } from '../server/app.ts';
 import type { Company, Employee, UserRole } from '../src/types/index.ts';
 
@@ -702,4 +703,44 @@ test('invitation email masking and link builder avoid PII leaks and unsafe hosts
   const validUrl = buildAcceptInviteUrl(tok, 'app.peoplora.in');
   assert.ok(validUrl && validUrl.includes('/accept-invite?token='));
   assert.equal(buildAcceptInviteUrl(tok, 'evil.com/path?x=1'), validUrl);
+});
+
+test('WhatsApp invitation share URLs encode HR/Admin and Employee links safely and reject unsafe protocols', () => {
+  const inviteUrl = 'https://peoplora.example.com/accept-invite?token=abc_123';
+  assert.equal(isSafeHttpUrl(inviteUrl), true);
+  assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeHttpUrl(''), false);
+
+  const hrShare = buildWhatsAppInviteShareUrl({
+    employeeName: 'Ananya Sharma',
+    companyName: 'Acme Corp',
+    roleLabelText: 'HR / Admin',
+    inviteUrl,
+    expiresDate: '24 Dec 2026',
+  });
+  assert.ok(hrShare && hrShare.startsWith('https://wa.me/?text='));
+  const decodedHr = decodeURIComponent(hrShare.replace('https://wa.me/?text=', ''));
+  assert.match(decodedHr, /Ananya Sharma/);
+  assert.match(decodedHr, /Acme Corp/);
+  assert.match(decodedHr, /HR \/ Admin/);
+  assert.match(decodedHr, /single-use link/i);
+  assert.ok(decodedHr.includes(inviteUrl));
+
+  const empShare = buildWhatsAppInviteShareUrl({
+    employeeName: 'Rohan Verma',
+    companyName: 'Acme Corp',
+    roleLabelText: 'Employee',
+    inviteUrl,
+  });
+  assert.ok(empShare && empShare.startsWith('https://wa.me/?text='));
+  assert.match(decodeURIComponent(empShare.replace('https://wa.me/?text=', '')), /Employee/);
+
+  assert.equal(
+    buildWhatsAppInviteShareUrl({
+      employeeName: 'Bad',
+      roleLabelText: 'Employee',
+      inviteUrl: 'javascript:alert(1)',
+    }),
+    null
+  );
 });
