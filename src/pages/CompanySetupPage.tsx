@@ -31,6 +31,8 @@ import { Input, Label, Select } from '../components/ui/input.tsx';
 import { ErrorBanner } from '../components/ui/feedback.tsx';
 import { ConfirmDialog } from '../components/ui/confirm-dialog.tsx';
 import { useToast } from '../components/ui/toast.tsx';
+import { BrandAccentPicker } from '../components/BrandAccentPicker.tsx';
+import { DEFAULT_BRAND_ACCENT, applyBrandAccent, normalizeBrandAccent } from '../lib/brandAccent.ts';
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -75,7 +77,8 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
   const [country, setCountry] = React.useState('India');
   const [timezone, setTimezone] = React.useState('Asia/Kolkata');
   const [workingDays, setWorkingDays] = React.useState<string[]>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
-  const [brandColor, setBrandColor] = React.useState('#FF2D95');
+  const [brandColor, setBrandColor] = React.useState(DEFAULT_BRAND_ACCENT);
+  const savedBrandColorRef = React.useRef(DEFAULT_BRAND_ACCENT);
   const [savingCompany, setSavingCompany] = React.useState(false);
 
   // Quick-add forms
@@ -120,7 +123,10 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
         setCountry(res.company.country || 'India');
         setTimezone(res.company.timezone || 'Asia/Kolkata');
         setWorkingDays(res.company.working_days || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
-        setBrandColor(res.company.brand_color || '#FF2D95');
+        const normalized = normalizeBrandAccent(res.company.brand_color);
+        setBrandColor(normalized);
+        savedBrandColorRef.current = normalized;
+        applyBrandAccent(normalized, { persist: true });
       }
     } catch (err) {
       setError(getErrorMessage(err));
@@ -132,6 +138,13 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  // Revert unsaved live color preview if the user leaves Company Setup without saving
+  React.useEffect(() => {
+    return () => {
+      applyBrandAccent(savedBrandColorRef.current);
+    };
+  }, []);
 
   const loadAuditLogs = async () => {
     if (!isOwner) return;
@@ -167,6 +180,9 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
           ...(markComplete ? { setup_completed: true } : {}),
         }),
       });
+      const normalizedColor = normalizeBrandAccent(brandColor);
+      savedBrandColorRef.current = normalizedColor;
+      applyBrandAccent(normalizedColor, { persist: true });
       await Promise.all([load(), refreshProfile()]);
       showSuccess(markComplete ? 'Workspace setup completed.' : 'Company profile saved.');
       if (markComplete && onFinish) onFinish();
@@ -323,7 +339,7 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
         </div>
         <div className="h-1.5 rounded-full bg-[#F6F1F3] dark:bg-[#29101F] overflow-hidden">
           <div
-            className="h-full bg-[#FF2D95] transition-all duration-300"
+            className="h-full brand-accent-bar transition-all duration-300"
             style={{ width: `${progressPct}%` }}
           />
         </div>
@@ -338,9 +354,9 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
                 onClick={() => setStep(idx)}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#FF2D95] text-white'
+                    ? 'brand-pill-active'
                     : idx < step
-                    ? 'bg-[#F2C9D8]/40 dark:bg-[#29101F] text-[#100B13] dark:text-white'
+                    ? 'brand-accent-soft text-[#100B13] dark:text-white'
                     : 'text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:bg-[#29101F]/5 dark:hover:bg-white/5'
                 }`}
               >
@@ -416,7 +432,7 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
                         onClick={() => toggleDay(day)}
                         className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-60 ${
                           workingDays.includes(day)
-                            ? 'bg-[#FF2D95] text-white border-[#FF2D95]'
+                            ? 'brand-pill-active'
                             : 'border-[#29101F]/15 dark:border-[#F2C9D8]/18 text-[#29101F]/75 dark:text-[#F2C9D8]/75'
                         }`}
                       >
@@ -425,20 +441,16 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
                     ))}
                   </div>
                 </div>
-                <div>
-                  <Label htmlFor="cs-color">Brand accent</Label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      id="cs-color"
-                      type="color"
-                      disabled={!isOwner}
-                      value={brandColor}
-                      onChange={(e) => setBrandColor(e.target.value)}
-                      className="h-9 w-12 rounded border border-[#29101F]/15 bg-transparent cursor-pointer"
-                    />
-                    <span className="font-mono text-xs">{brandColor}</span>
-                  </div>
-                </div>
+                <BrandAccentPicker
+                  id="cs-color"
+                  label="Brand accent"
+                  value={brandColor}
+                  readOnly={!isOwner}
+                  onChange={(nextHex) => {
+                    setBrandColor(nextHex);
+                    applyBrandAccent(nextHex);
+                  }}
+                />
               </div>
 
               {isOwner && (

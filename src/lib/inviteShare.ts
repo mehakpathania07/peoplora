@@ -23,8 +23,10 @@ export function buildInviteShareMessage(input: InviteShareInput): string {
     '',
     `You have been invited to join ${workspace} on PEOPLORA as ${input.roleLabelText}.`,
     '',
-    'Open this single-use link to confirm your work email and set up your password:',
+    'Open this single-use link to create your account using your own work email and password:',
     input.inviteUrl,
+    '',
+    'For security, please confirm your Employee ID (shared separately) when registering and verify your email address to activate your account.',
   ];
   if (input.expiresDate) {
     lines.push('', `This link expires on ${input.expiresDate} and can only be used once.`);

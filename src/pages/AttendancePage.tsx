@@ -200,8 +200,8 @@ export function AttendancePage() {
               onClick={() => { setScope('me'); setDateFilter(''); }}
               className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 scope === 'me'
-                  ? 'bg-white dark:bg-[#100B13] text-[#100B13] dark:text-white shadow-xs'
-                  : 'text-[#29101F]/65 dark:text-[#F2C9D8]/65'
+                  ? 'brand-filter-active'
+                  : 'text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:text-[#100B13] dark:hover:text-white'
               }`}
             >
               My attendance
@@ -211,8 +211,8 @@ export function AttendancePage() {
               onClick={() => setScope('company')}
               className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 scope === 'company'
-                  ? 'bg-white dark:bg-[#100B13] text-[#100B13] dark:text-white shadow-xs'
-                  : 'text-[#29101F]/65 dark:text-[#F2C9D8]/65'
+                  ? 'brand-filter-active'
+                  : 'text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:text-[#100B13] dark:hover:text-white'
               }`}
             >
               Company overview

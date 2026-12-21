@@ -12,6 +12,7 @@ import {
   X,
   Bell,
   Settings,
+  BarChart3,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { AppRoute, NotificationItem } from '../../types/index.ts';
@@ -44,6 +45,7 @@ const navItems: NavItem[] = [
   { key: 'leaves', label: 'Leave', icon: CalendarDays, roles: ['company_owner', 'hr_admin', 'employee'] },
   { key: 'recruitment', label: 'Recruitment', icon: Briefcase, roles: ['company_owner', 'hr_admin'] },
   { key: 'salaries', label: 'Salary', icon: ReceiptIndianRupee, roles: ['company_owner', 'hr_admin', 'employee'] },
+  { key: 'reports', label: 'Reports & Analytics', icon: BarChart3, roles: ['company_owner', 'hr_admin'] },
   { key: 'setup', label: 'Company Setup', icon: Building2, roles: ['company_owner', 'hr_admin'] },
   { key: 'settings', label: 'Settings', icon: Settings, roles: ['company_owner', 'hr_admin', 'employee'] },
 ];
@@ -101,9 +103,16 @@ export function AppShell({
         <div className="font-display text-lg font-extrabold tracking-tight text-[#100B13] dark:text-white">
           PEOPLORA
         </div>
-        <p className="text-[11px] text-[#29101F]/60 dark:text-[#F2C9D8]/60 mt-0.5 truncate">
-          {company?.name || 'People. Purpose. Progress.'}
-        </p>
+        <div className="flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 rounded-full shrink-0"
+            style={{ backgroundColor: 'var(--brand-accent)' }}
+          />
+          <p className="text-[11px] text-[#29101F]/60 dark:text-[#F2C9D8]/60 truncate">
+            {company?.name || 'People. Purpose. Progress.'}
+          </p>
+        </div>
       </div>
 
       <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto" aria-label="Main navigation">
@@ -121,7 +130,7 @@ export function AppShell({
               className={cn(
                 'relative w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap active:scale-[0.98] cursor-pointer',
                 active
-                  ? 'text-white'
+                  ? 'text-[var(--brand-accent-on)]'
                   : 'text-[#29101F]/80 dark:text-[#F6F1F3]/80 hover:bg-[#F2C9D8]/35 dark:hover:bg-[#29101F]/80 hover:text-[#100B13] dark:hover:text-white'
               )}
             >
@@ -129,11 +138,11 @@ export function AppShell({
                 <motion.span
                   layoutId="sidebar-active-pill"
                   transition={IOS_SPRING}
-                  className="absolute inset-0 rounded-xl bg-gradient-to-b from-[#FF3D9E] to-[#E52284] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_8px_18px_-10px_rgba(255,45,149,0.55)]"
+                  className="absolute inset-0 rounded-xl brand-pill-active"
                 />
               )}
               {active && isMobile && (
-                <span className="absolute inset-0 rounded-xl bg-gradient-to-b from-[#FF3D9E] to-[#E52284] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_6px_14px_-8px_rgba(255,45,149,0.5)]" />
+                <span className="absolute inset-0 rounded-xl brand-pill-active" />
               )}
               <Icon className="h-4 w-4 shrink-0 relative z-10" />
               <span className="relative z-10">{item.label}</span>
@@ -247,7 +256,7 @@ export function AppShell({
               >
                 <Bell className="h-4 w-4" />
                 {unreadCount > 0 && (
-                  <span className="absolute top-1.5 right-1.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#FF2D95] text-white text-[9px] font-semibold flex items-center justify-center">
+                  <span className="absolute top-1.5 right-1.5 min-w-[14px] h-[14px] px-0.5 rounded-full brand-accent-badge text-[9px] font-semibold flex items-center justify-center">
                     {unreadCount}
                   </span>
                 )}
@@ -281,7 +290,7 @@ export function AppShell({
                         </p>
                       ) : (
                         notifications.map((n) => (
-                          <div key={n.id} className={cn('px-4 py-3 text-xs', !n.is_read && 'bg-[#F2C9D8]/20 dark:bg-[#FF2D95]/8')}>
+                          <div key={n.id} className={cn('px-4 py-3 text-xs', !n.is_read && 'brand-notif-unread')}>
                             <div className="font-medium text-[#100B13] dark:text-white">{n.title}</div>
                             <div className="text-[#29101F]/65 dark:text-[#F2C9D8]/65 mt-0.5">{n.message}</div>
                             <div className="text-[10px] text-[#29101F]/45 dark:text-[#F2C9D8]/45 mt-1 font-mono">
@@ -360,7 +369,7 @@ export function AppShell({
                 className={cn(
                   'relative h-12 rounded-[18px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium active:scale-[0.94] transition-all whitespace-nowrap cursor-pointer',
                   active
-                    ? 'text-[#c2186e] dark:text-[#FF5CAD]'
+                    ? 'brand-accent-text'
                     : 'text-[#29101F]/65 dark:text-[#F2C9D8]/68'
                 )}
               >
@@ -368,7 +377,7 @@ export function AppShell({
                   <motion.span
                     layoutId="mobile-nav-indicator"
                     transition={IOS_SPRING}
-                    className="absolute inset-0 rounded-[18px] bg-[#FF2D95]/11 dark:bg-[#FF2D95]/18 border border-[#FF2D95]/20 dark:border-[#FF5CAD]/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:shadow-[inset_0_1px_0_rgba(255,200,226,0.16)]"
+                    className="absolute inset-0 rounded-[18px] brand-nav-mobile-active"
                   />
                 )}
                 <Icon className="h-[18px] w-[18px] relative z-10" />

@@ -18,6 +18,7 @@ const migrations = [
   'supabase/migrations/0009_workspace_registration_and_company_owner.sql',
   'supabase/migrations/0010_grant_table_privileges.sql',
   'supabase/migrations/0011_invitations.sql',
+  'supabase/migrations/0012_link_only_invitations.sql',
 ];
 
 const envVars = [
@@ -29,22 +30,12 @@ const envVars = [
   {
     name: 'SUPABASE_SERVICE_ROLE_KEY',
     scope: 'Backend only (required for invites)',
-    desc: 'Enables secure single-use invitations and account activation',
+    desc: 'Enables secure single-use link invitations and account activation',
   },
   {
     name: 'INVITE_EXPIRY_HOURS',
     scope: 'Backend only (optional)',
     desc: 'Invitation link lifetime in hours (default 72)',
-  },
-  {
-    name: 'RESEND_API_KEY',
-    scope: 'Backend only (optional)',
-    desc: 'Enables automatic invitation email delivery via Resend',
-  },
-  {
-    name: 'INVITE_FROM_EMAIL',
-    scope: 'Backend only (optional)',
-    desc: 'Verified sender address used for invitation emails',
   },
 ];
 

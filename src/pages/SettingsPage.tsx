@@ -11,6 +11,8 @@ import { ErrorBanner } from '../components/ui/feedback.tsx';
 import { useToast } from '../components/ui/toast.tsx';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
+import { BrandAccentPicker } from '../components/BrandAccentPicker.tsx';
+import { DEFAULT_BRAND_ACCENT, applyBrandAccent, normalizeBrandAccent } from '../lib/brandAccent.ts';
 
 interface SettingsPageProps {
   onOpenAbout: () => void;
@@ -40,12 +42,52 @@ export function SettingsPage({ onOpenAbout, onOpenTerms, onOpenPrivacy }: Settin
   );
   const [savingNotif, setSavingNotif] = React.useState(false);
 
+  const isOwner = role === 'company_owner';
+  const savedAccent = normalizeBrandAccent(company?.brand_color || DEFAULT_BRAND_ACCENT);
+  const savedAccentRef = React.useRef(savedAccent);
+  const [brandColor, setBrandColor] = React.useState(savedAccent);
+  const [savingBrand, setSavingBrand] = React.useState(false);
+
   React.useEffect(() => {
     setPhone(employee?.phone || '');
     setAddress(employee?.address || '');
     setEmergencyContact(employee?.emergency_contact || '');
     setEmailNotifications(employee?.email_notifications ?? true);
   }, [employee]);
+
+  React.useEffect(() => {
+    savedAccentRef.current = savedAccent;
+    setBrandColor(savedAccent);
+  }, [savedAccent]);
+
+  // Revert unsaved live color preview if the Owner leaves Settings without saving
+  React.useEffect(() => {
+    return () => {
+      applyBrandAccent(savedAccentRef.current);
+    };
+  }, []);
+
+  const handleSaveBrandAccent = async () => {
+    if (!isOwner) return;
+    const normalized = normalizeBrandAccent(brandColor);
+    setSavingBrand(true);
+    try {
+      await apiFetch('/api/workspace', {
+        method: 'PATCH',
+        body: JSON.stringify({ brand_color: normalized }),
+      });
+      savedAccentRef.current = normalized;
+      applyBrandAccent(normalized, { persist: true });
+      await refreshProfile();
+      showSuccess('Company brand accent updated for your workspace.');
+    } catch (err) {
+      applyBrandAccent(savedAccentRef.current);
+      setBrandColor(savedAccentRef.current);
+      showError(getErrorMessage(err));
+    } finally {
+      setSavingBrand(false);
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -266,7 +308,7 @@ export function SettingsPage({ onOpenAbout, onOpenTerms, onOpenPrivacy }: Settin
                 checked={emailNotifications}
                 disabled={savingNotif}
                 onChange={(e) => void handleToggleNotifications(e.target.checked)}
-                className="mt-1 accent-[#FF2D95]"
+                className="mt-1 brand-accent-checkbox"
               />
               <span>
                 <span className="font-medium text-[#100B13] dark:text-white block">
@@ -280,6 +322,60 @@ export function SettingsPage({ onOpenAbout, onOpenTerms, onOpenPrivacy }: Settin
           </CardContent>
         </Card>
       </div>
+
+      {/* Company Branding */}
+      <Card>
+        <CardHeader>
+          <div>
+            <CardTitle>Company branding</CardTitle>
+            <CardDescription>
+              {isOwner
+                ? `Customize the accent color applied across ${company?.name || 'your company'} for all Owners, HR/Admins, and Employees.`
+                : `Active accent color for ${company?.name || 'your company'}. Only the Company Owner can change branding.`}
+            </CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <BrandAccentPicker
+            id="settings-brand-accent"
+            label="Workspace brand accent"
+            value={brandColor}
+            readOnly={!isOwner}
+            showPreview
+            showReset={isOwner}
+            onChange={(nextHex) => {
+              setBrandColor(nextHex);
+              applyBrandAccent(nextHex);
+            }}
+          />
+          {isOwner && (
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12">
+              {brandColor !== savedAccent && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={savingBrand}
+                  onClick={() => {
+                    setBrandColor(savedAccent);
+                    applyBrandAccent(savedAccent);
+                  }}
+                >
+                  Revert
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                disabled={savingBrand || brandColor === savedAccent}
+                onClick={() => void handleSaveBrandAccent()}
+              >
+                {savingBrand ? 'Saving...' : 'Save brand accent'}
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {canInstall && (
         <Card>

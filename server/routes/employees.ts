@@ -42,7 +42,8 @@ async function assertBelongsToCompany(
 const createEmployeeSchema = z.object({
   employee_code: z.string().trim().min(1).max(32),
   full_name: z.string().trim().min(2).max(120),
-  email: z.string().trim().email(),
+  // Email is optional at creation time; invitees enter & verify their own email when accepting the link
+  email: z.string().trim().email().nullable().optional().default(null),
   phone: z.string().trim().max(30).optional().default(''),
   // Strictly forbid creating additional company_owner accounts via employee creation
   role: z.enum(['hr_admin', 'employee']).default('employee'),
@@ -59,7 +60,23 @@ const createEmployeeSchema = z.object({
   send_invite: z.boolean().optional().default(false),
 });
 
-const hrUpdateEmployeeSchema = createEmployeeSchema.partial().omit({ send_invite: true });
+const hrUpdateEmployeeSchema = z.object({
+  employee_code: z.string().trim().min(1).max(32).optional(),
+  full_name: z.string().trim().min(2).max(120).optional(),
+  email: z.string().trim().email().nullable().optional(),
+  phone: z.string().trim().max(30).optional(),
+  role: z.enum(['hr_admin', 'employee']).optional(),
+  department_id: z.string().trim().nullable().optional(),
+  designation_id: z.string().trim().nullable().optional(),
+  location_id: z.string().trim().nullable().optional(),
+  shift_id: z.string().trim().nullable().optional(),
+  manager_id: z.string().trim().nullable().optional(),
+  joining_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  employment_type: z.enum(['full_time', 'part_time', 'contract', 'intern']).optional(),
+  employment_status: z.enum(['active', 'inactive']).optional(),
+  address: z.string().trim().max(300).optional(),
+  emergency_contact: z.string().trim().max(120).optional(),
+});
 
 const selfUpdateEmployeeSchema = z.object({
   phone: z.string().trim().max(30).optional(),
@@ -155,7 +172,10 @@ router.get(
           ? {
               invitation_status: invitationStatus,
               pending_invitation_id:
-                !row.auth_user_id && latestInvite?.status === 'pending' ? latestInvite.id : null,
+                !row.auth_user_id &&
+                (latestInvite?.status === 'pending' || latestInvite?.status === 'awaiting_verification')
+                  ? latestInvite.id
+                  : null,
               invitation_expires_at:
                 !row.auth_user_id && latestInvite ? latestInvite.expires_at : null,
             }
@@ -167,7 +187,7 @@ router.get(
       employees = employees.filter(
         (e) =>
           e.full_name.toLowerCase().includes(search) ||
-          e.email.toLowerCase().includes(search) ||
+          (e.email || '').toLowerCase().includes(search) ||
           e.employee_code.toLowerCase().includes(search)
       );
     }
@@ -241,7 +261,7 @@ router.post(
     assertCanInviteRole(actor!.role, input.role);
 
     const normalizedCode = input.employee_code.toUpperCase();
-    const normalizedEmail = input.email.toLowerCase();
+    const normalizedEmail = input.email ? input.email.toLowerCase() : null;
 
     // Verify all foreign keys belong to the current workspace
     await Promise.all([
@@ -252,26 +272,27 @@ router.post(
       assertBelongsToCompany(supabase, 'employees', input.manager_id, company!.id, 'manager'),
     ]);
 
-    // Check duplicates BEFORE sending an auth invite to avoid orphaned Auth accounts
-    const [{ data: dupCode }, { data: dupEmail }] = await Promise.all([
-      supabase
-        .from('employees')
-        .select('id')
-        .eq('company_id', company!.id)
-        .eq('employee_code', normalizedCode)
-        .maybeSingle(),
-      supabase
-        .from('employees')
-        .select('id')
-        .eq('company_id', company!.id)
-        .eq('email', normalizedEmail)
-        .maybeSingle(),
-    ]);
+    const { data: dupCode } = await supabase
+      .from('employees')
+      .select('id')
+      .eq('company_id', company!.id)
+      .eq('employee_code', normalizedCode)
+      .maybeSingle();
+
     if (dupCode) {
       throw new ApiError(409, `Employee code ${normalizedCode} is already in use.`, 'CONFLICT');
     }
-    if (dupEmail) {
-      throw new ApiError(409, `An employee with email ${normalizedEmail} already exists.`, 'CONFLICT');
+
+    if (normalizedEmail) {
+      const { data: dupEmail } = await supabase
+        .from('employees')
+        .select('id')
+        .eq('company_id', company!.id)
+        .ilike('email', normalizedEmail)
+        .maybeSingle();
+      if (dupEmail) {
+        throw new ApiError(409, `An employee with email ${normalizedEmail} already exists.`, 'CONFLICT');
+      }
     }
 
     const employeeId = createId('emp');
@@ -301,6 +322,13 @@ router.post(
       .single();
 
     if (error) {
+      if (error.code === '23502' && (error.message || '').toLowerCase().includes('email')) {
+        throw new ApiError(
+          503,
+          'Creating employees without an email requires migration 0012_link_only_invitations.sql to be applied in Supabase.',
+          'MIGRATION_PENDING'
+        );
+      }
       throw mapDatabaseError(error, 'Failed to add employee.');
     }
 
@@ -335,31 +363,24 @@ router.post(
       summary: `Added employee ${input.full_name} (${input.employee_code.toUpperCase()})`,
     });
 
-    let inviteSent = false;
     let inviteUrl: string | null = null;
-    let emailProvider: 'resend' | 'none' = 'none';
-    let emailReason: string | undefined;
     let inviteError: string | undefined;
-    let invitationRecord: unknown = null;
+    let invitationRecord: { id: string; expires_at: string } | null = null;
 
     if (input.send_invite) {
       try {
         const issued = await issueEmployeeInvitation({
           supabase,
           companyId: company!.id,
-          companyName: company!.name,
           actorId: actor!.id,
           actorRole: actor!.role,
           employee: data,
           reqHost: req.headers.host || null,
         });
-        inviteSent = issued.email_sent;
         inviteUrl = issued.invite_url;
-        emailProvider = issued.email_provider;
-        emailReason = issued.email_reason;
         invitationRecord = issued.invitation;
       } catch (invErr) {
-        inviteError = invErr instanceof Error ? invErr.message : 'Could not create invitation.';
+        inviteError = invErr instanceof Error ? invErr.message : 'Could not create invitation link.';
       }
     }
 
@@ -367,14 +388,9 @@ router.post(
       employee: {
         ...data,
         invitation_status: invitationRecord ? 'pending' : null,
-        pending_invitation_id:
-          invitationRecord && typeof invitationRecord === 'object' && 'id' in invitationRecord
-            ? String((invitationRecord as { id: string }).id)
-            : null,
+        pending_invitation_id: invitationRecord?.id ?? null,
+        invitation_expires_at: invitationRecord?.expires_at ?? null,
       },
-      invite_sent: inviteSent,
-      email_provider: emailProvider,
-      email_reason: emailReason,
       invite_url: inviteUrl,
       invitation: invitationRecord,
       invite_error: inviteError,

@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import type { Company, SalaryRecord } from '../types/index.ts';
 import { formatDate, formatMonthYear } from './utils.ts';
+import { hexToRgb } from './brandAccent.ts';
 
 function formatPlainInr(amount: number): string {
   const formatted = new Intl.NumberFormat('en-IN', {
@@ -21,7 +22,8 @@ export function generateSalarySlipPdf(record: SalaryRecord, company: Company): v
   doc.setFillColor(16, 11, 19); // Midnight Ink #100B13
   doc.rect(0, 0, pageWidth, 34, 'F');
 
-  doc.setFillColor(255, 45, 149); // Neon Rose accent strip
+  const accentRgb = hexToRgb(company.brand_color);
+  doc.setFillColor(accentRgb.r, accentRgb.g, accentRgb.b); // Company brand accent strip
   doc.rect(0, 34, pageWidth, 1.5, 'F');
 
   doc.setTextColor(255, 255, 255);

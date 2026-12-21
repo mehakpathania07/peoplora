@@ -3,12 +3,11 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils.ts';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 rounded-xl text-sm font-medium transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2D95] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F6F1F3] dark:focus-visible:ring-offset-[#100B13] disabled:pointer-events-none disabled:opacity-50 active:scale-[0.97] cursor-pointer',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 rounded-xl text-sm font-medium transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F6F1F3] dark:focus-visible:ring-offset-[#100B13] disabled:pointer-events-none disabled:opacity-50 active:scale-[0.97] cursor-pointer',
   {
     variants: {
       variant: {
-        primary:
-          'bg-gradient-to-b from-[#FF3D9E] to-[#E92286] text-white hover:from-[#ff4fa7] hover:to-[#d91d7c] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_8px_20px_-10px_rgba(255,45,149,0.55)]',
+        primary: 'brand-btn-primary',
         secondary:
           'bg-gradient-to-b from-[#23101e] to-[#100B13] text-white hover:from-[#33142a] hover:to-[#1a0d17] shadow-[inset_0_1px_0_rgba(242,201,216,0.2),0_8px_18px_-12px_rgba(16,11,19,0.5)] dark:from-white dark:to-[#f5e7ee] dark:text-[#100B13] dark:hover:from-[#fff5fa] dark:hover:to-[#F2C9D8]',
         outline:

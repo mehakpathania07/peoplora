@@ -10,6 +10,7 @@ import {
   parseAuthCallbackParams,
   setConfiguredAppUrl,
 } from '../lib/authRedirect.ts';
+import { applyBrandAccent, resetBrandAccent } from '../lib/brandAccent.ts';
 
 export interface RegisterCompanyPayload {
   company_name: string;
@@ -103,7 +104,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setCompany(null);
     setEmployee(null);
     setWorkspaceExists(false);
+    resetBrandAccent();
   }, []);
+
+  React.useEffect(() => {
+    if (company?.brand_color) {
+      applyBrandAccent(company.brand_color, { persist: true });
+    }
+  }, [company?.brand_color]);
 
   const persistPendingConsent = React.useCallback(async (activeUser: User) => {
     const meta = activeUser.user_metadata as

@@ -18,6 +18,7 @@ import { IOS_EASE } from '../lib/motion.ts';
 interface AuthCallbackPageProps {
   onGoToSignIn: () => void;
   onGoToPasswordReset: () => void;
+  onActivated?: () => void;
 }
 
 type CallbackStatus = 'verifying' | 'success' | 'error';
@@ -25,6 +26,7 @@ type CallbackStatus = 'verifying' | 'success' | 'error';
 export function AuthCallbackPage({
   onGoToSignIn,
   onGoToPasswordReset,
+  onActivated,
 }: AuthCallbackPageProps) {
   const {
     configured,
@@ -33,6 +35,7 @@ export function AuthCallbackPage({
     enterPasswordRecovery,
     clearPasswordRecovery,
     setCallbackProcessing,
+    refreshProfile,
   } = useAuth();
 
   const [status, setStatus] = React.useState<CallbackStatus>('verifying');
@@ -163,7 +166,7 @@ export function AuthCallbackPage({
           }).catch(() => undefined);
         }
 
-        // Automatically create the new company workspace from the signup draft (idempotent)
+        // Automatically create a new company workspace (Owner signup draft) OR activate a claimed invitation
         let workspaceNote = '';
         const draft = meta?.company_draft;
         const confirmedEmail = verifiedUser.email || '';
@@ -191,6 +194,41 @@ export function AuthCallbackPage({
               workspaceNote = ` Your workspace "${draft.company_name.trim()}" is ready—sign in as Company Owner to get started.`;
             } else {
               workspaceNote = ' Sign in as Company Owner to finish creating your workspace.';
+            }
+          }
+        } else {
+          try {
+            const me = await apiFetch<{ workspace_exists: boolean }>('/api/auth/me');
+            if (!me.workspace_exists) {
+              const activated = await apiFetch<{
+                ok: boolean;
+                role: string;
+                company_name?: string;
+              }>('/api/invitations/complete', { method: 'POST' });
+              if (activated?.ok) {
+                await refreshProfile();
+                setCallbackProcessing(false);
+                if (onActivated) {
+                  onActivated();
+                  return;
+                }
+                setVerifiedEmail(confirmedEmail);
+                setStatus('success');
+                setMessage(
+                  `Your email is verified and your account is now active${
+                    activated.company_name ? ` in ${activated.company_name}` : ''
+                  }. You can now sign in.`
+                );
+                return;
+              }
+            }
+          } catch (inviteErr) {
+            const code =
+              inviteErr && typeof inviteErr === 'object' && 'code' in inviteErr
+                ? String((inviteErr as { code?: unknown }).code || '')
+                : '';
+            if (code !== 'NO_PENDING_INVITATION') {
+              throw inviteErr;
             }
           }
         }
@@ -221,7 +259,9 @@ export function AuthCallbackPage({
     configured,
     enterPasswordRecovery,
     loading,
+    onActivated,
     onGoToPasswordReset,
+    refreshProfile,
     setCallbackProcessing,
   ]);
 

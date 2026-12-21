@@ -33,7 +33,12 @@ const updateCompanySchema = z.object({
   country: z.string().trim().min(2).max(80).optional(),
   timezone: z.string().trim().min(2).max(80).optional(),
   working_days: z.array(z.enum(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])).min(1).max(7).optional(),
-  brand_color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  brand_color: z
+    .string()
+    .trim()
+    .regex(/^#[0-9a-fA-F]{6}$/, 'Brand accent must be a valid 6-digit hex color (e.g. #FF2D95).')
+    .transform((v) => v.toUpperCase())
+    .optional(),
   setup_completed: z.boolean().optional(),
 });
 

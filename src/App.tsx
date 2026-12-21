@@ -18,6 +18,7 @@ import { AttendancePage } from './pages/AttendancePage.tsx';
 import { LeavesPage } from './pages/LeavesPage.tsx';
 import { RecruitmentPage } from './pages/RecruitmentPage.tsx';
 import { SalariesPage } from './pages/SalariesPage.tsx';
+import { ReportsPage } from './pages/ReportsPage.tsx';
 import { CompanySetupPage } from './pages/CompanySetupPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { IOS_EASE } from './lib/motion.ts';
@@ -41,6 +42,7 @@ const APP_ROUTES: AppRoute['key'][] = [
   'leaves',
   'recruitment',
   'salaries',
+  'reports',
   'setup',
   'settings',
 ];
@@ -142,7 +144,7 @@ function PeoploraApp() {
   }, [isAuthedWorkspace, role, company, pushHistory]);
 
   React.useEffect(() => {
-    if (role === 'employee' && (route === 'recruitment' || route === 'setup')) {
+    if (role === 'employee' && (route === 'recruitment' || route === 'setup' || route === 'reports')) {
       setRoute('dashboard');
     }
   }, [role, route]);
@@ -278,6 +280,12 @@ function PeoploraApp() {
           setPublicRoute('reset');
           pushHistory({ route, publicRoute: 'reset', overlay: null }, false);
         }}
+        onActivated={() => {
+          clearPasswordRecovery();
+          setRoute('dashboard');
+          setPublicRoute('login');
+          pushHistory({ route: 'dashboard', publicRoute: 'login', overlay: null }, true);
+        }}
       />
     );
   } else if (publicRoute === 'accept-invite') {
@@ -327,6 +335,8 @@ function PeoploraApp() {
           return role === 'employee' ? <DashboardPage onNavigate={navigateApp} /> : <RecruitmentPage />;
         case 'salaries':
           return <SalariesPage />;
+        case 'reports':
+          return role === 'employee' ? <DashboardPage onNavigate={navigateApp} /> : <ReportsPage />;
         case 'setup':
           return role === 'employee' ? (
             <DashboardPage onNavigate={navigateApp} />

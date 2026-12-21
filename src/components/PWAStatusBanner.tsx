@@ -77,14 +77,14 @@ export function PWAStatusBanner() {
           className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] lg:bottom-5 left-4 right-4 sm:right-auto z-50 flex items-center justify-between gap-3 rounded-2xl border border-[#F2C9D8]/22 bg-[#29101F]/94 text-[#F6F1F3] px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md"
         >
           <div className="flex items-center gap-2">
-            <RefreshCw className="h-3.5 w-3.5 text-[#FF2D95] shrink-0" />
+            <RefreshCw className="h-3.5 w-3.5 brand-accent-text shrink-0" />
             <span>A new version of PEOPLORA is ready.</span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => void handleUpdate()}
-              className="rounded-lg bg-[#FF2D95] hover:bg-[#e52383] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors cursor-pointer"
+              className="rounded-lg brand-btn-primary px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer"
             >
               Update
             </button>

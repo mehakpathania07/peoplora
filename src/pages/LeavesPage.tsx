@@ -164,7 +164,19 @@ export function LeavesPage() {
                     of {b.allocated_days} days left
                   </span>
                 </div>
-                <div className="mt-1 text-[11px] font-mono text-[#29101F]/55 dark:text-[#F2C9D8]/55">
+                <div className="mt-2.5 h-1.5 rounded-full bg-[#F6F1F3] dark:bg-[#29101F] overflow-hidden">
+                  <div
+                    className="h-full rounded-full brand-accent-bar transition-all duration-300"
+                    style={{
+                      width: `${
+                        Number(b.allocated_days) > 0
+                          ? Math.min(100, Math.round((remaining / Number(b.allocated_days)) * 100))
+                          : 0
+                      }%`,
+                    }}
+                  />
+                </div>
+                <div className="mt-1.5 text-[11px] font-mono text-[#29101F]/55 dark:text-[#F2C9D8]/55">
                   Used: {b.used_days} days
                 </div>
               </Card>
@@ -182,7 +194,7 @@ export function LeavesPage() {
             onClick={() => setFilter(status)}
             className={`px-3 py-1.5 rounded-md text-xs font-medium capitalize transition-colors cursor-pointer ${
               filter === status
-                ? 'bg-[#FF2D95] text-white'
+                ? 'brand-pill-active'
                 : 'text-[#29101F]/70 dark:text-[#F2C9D8]/70 hover:text-[#100B13] dark:hover:text-white'
             }`}
           >

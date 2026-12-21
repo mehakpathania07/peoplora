@@ -12,8 +12,7 @@ import {
   generateInvitationToken,
   hashInvitationToken,
   isValidInvitationTokenFormat,
-  maskEmail,
-  sendInvitationEmail,
+  normalizeEmployeeCode,
   type InvitableRole,
 } from '../lib/invitations.ts';
 import { createRateLimiter } from '../middleware/security.ts';
@@ -38,7 +37,14 @@ function mapInvitationDbError(
   if (err && (err.code === '42P01' || err.code === 'PGRST205')) {
     return new ApiError(
       503,
-      'Invitation database setup is pending. Please run migration 0011_invitations.sql in Supabase.',
+      'Invitation database setup is pending. Please run migrations 0011 and 0012 in Supabase.',
+      'MIGRATION_PENDING'
+    );
+  }
+  if (err && err.code === '42703') {
+    return new ApiError(
+      503,
+      'Invitation database update is pending. Please run migration 0012_link_only_invitations.sql in Supabase.',
       'MIGRATION_PENDING'
     );
   }
@@ -46,14 +52,15 @@ function mapInvitationDbError(
 }
 
 const verifyRateLimiter = createRateLimiter({ windowMs: 15 * 60_000, maxRequests: 30 });
-const acceptRateLimiter = createRateLimiter({ windowMs: 15 * 60_000, maxRequests: 20 });
+const claimRateLimiter = createRateLimiter({ windowMs: 15 * 60_000, maxRequests: 20 });
 
 const createInvitationSchema = z.object({
   employee_id: z.string().trim().min(3).max(64),
 });
 
-const acceptInvitationSchema = z.object({
+const claimInvitationSchema = z.object({
   token: z.string().trim().min(1).max(160),
+  employee_code: z.string().trim().min(1, 'Enter your assigned Employee ID.').max(32),
   email: z.string().trim().email('Enter a valid work email address.'),
   password: z
     .string()
@@ -62,47 +69,46 @@ const acceptInvitationSchema = z.object({
   confirm_password: z.string().optional(),
 });
 
+const releaseInvitationSchema = z.object({
+  token: z.string().trim().min(1).max(160),
+  email: z.string().trim().email(),
+});
+
 export interface IssuedInvitationPayload {
   invitation: {
     id: string;
     company_id: string;
     employee_id: string;
-    email: string;
     role: InvitableRole;
     status: 'pending';
     expires_at: string;
     created_at: string;
   };
   invite_url: string | null;
-  email_sent: boolean;
-  email_provider: 'resend' | 'none';
-  email_reason?: string;
 }
 
 export async function issueEmployeeInvitation(params: {
   supabase: SupabaseClient;
   companyId: string;
-  companyName: string;
   actorId: string;
   actorRole: string;
   employee: {
     id: string;
     full_name: string;
-    email: string;
     role: string;
     auth_user_id: string | null;
     employment_status: string;
   };
   reqHost?: string | null;
 }): Promise<IssuedInvitationPayload> {
-  const { supabase, companyId, companyName, actorId, actorRole, employee, reqHost } = params;
+  const { supabase, companyId, actorId, actorRole, employee, reqHost } = params;
 
   const targetRole = assertCanInviteRole(actorRole, employee.role);
 
   if (employee.auth_user_id) {
     throw new ApiError(
       409,
-      'This team member has already accepted their invitation and activated an account.',
+      'This team member has already activated their account.',
       'ALREADY_ACCEPTED'
     );
   }
@@ -124,18 +130,17 @@ export async function issueEmployeeInvitation(params: {
     );
   }
 
-  // Revoke any previously pending invitations for this employee before issuing a new single-use token
+  // Revoke any previous pending or awaiting_verification invite for this employee
   await supabase
     .from('invitations')
     .update({ status: 'revoked' })
     .eq('company_id', companyId)
     .eq('employee_id', employee.id)
-    .eq('status', 'pending');
+    .in('status', ['pending', 'awaiting_verification']);
 
   const rawToken = generateInvitationToken();
   const tokenHash = hashInvitationToken(rawToken);
   const expiresAt = computeInvitationExpiry();
-  const normalizedEmail = employee.email.toLowerCase();
   const inviteId = createId('inv');
 
   const { data: inserted, error: insertError } = await supabase
@@ -144,35 +149,21 @@ export async function issueEmployeeInvitation(params: {
       id: inviteId,
       company_id: companyId,
       employee_id: employee.id,
-      email: normalizedEmail,
+      email: null,
       role: targetRole,
       token_hash: tokenHash,
       invited_by: actorId,
       status: 'pending',
       expires_at: expiresAt,
     })
-    .select('id, company_id, employee_id, email, role, status, expires_at, created_at')
+    .select('id, company_id, employee_id, role, status, expires_at, created_at')
     .single();
 
   if (insertError) {
-    throw mapInvitationDbError(insertError, 'Failed to create invitation record.');
+    throw mapInvitationDbError(insertError, 'Failed to create invitation link.');
   }
 
   const inviteUrl = buildAcceptInviteUrl(rawToken, reqHost);
-  const emailResult = inviteUrl
-    ? await sendInvitationEmail({
-        toEmail: normalizedEmail,
-        employeeName: employee.full_name,
-        companyName,
-        role: targetRole,
-        inviteUrl,
-        expiresAt,
-      })
-    : {
-        sent: false,
-        provider: 'none' as const,
-        reason: 'Set APP_URL to generate invitation links.',
-      };
 
   await supabase.from('audit_logs').insert({
     id: createId('aud'),
@@ -181,7 +172,7 @@ export async function issueEmployeeInvitation(params: {
     action: 'invitation.created',
     entity_type: 'invitation',
     entity_id: inviteId,
-    summary: `Issued ${targetRole} invitation for ${employee.full_name} (${normalizedEmail})`,
+    summary: `Generated single-use ${targetRole} invitation link for ${employee.full_name}`,
   });
 
   return {
@@ -189,20 +180,16 @@ export async function issueEmployeeInvitation(params: {
       id: inserted.id,
       company_id: inserted.company_id,
       employee_id: inserted.employee_id,
-      email: inserted.email,
       role: inserted.role as InvitableRole,
       status: 'pending',
       expires_at: inserted.expires_at,
       created_at: inserted.created_at,
     },
     invite_url: inviteUrl,
-    email_sent: emailResult.sent,
-    email_provider: emailResult.provider,
-    email_reason: emailResult.reason,
   };
 }
 
-// Public preview endpoint: verifies token validity without exposing sensitive IDs or PII
+// Public preview endpoint: verifies token validity without exposing employee_code, IDs, or email
 router.get(
   '/invitations/verify',
   verifyRateLimiter,
@@ -226,12 +213,11 @@ router.get(
       .from('invitations')
       .select(`
         id,
-        email,
         role,
         status,
         expires_at,
         company:companies(name),
-        employee:employees!invitations_employee_id_fkey(full_name, employment_status, auth_user_id)
+        employee:employees!invitations_employee_id_fkey(employment_status, auth_user_id)
       `)
       .eq('token_hash', tokenHash)
       .maybeSingle();
@@ -257,53 +243,44 @@ router.get(
     }
 
     let status = deriveInvitationStatus(row);
-    if (status === 'expired' && row.status === 'pending') {
+    if (status === 'expired' && (row.status === 'pending' || row.status === 'awaiting_verification')) {
       await adminClient
         .from('invitations')
         .update({ status: 'expired' })
         .eq('id', row.id)
-        .eq('status', 'pending');
+        .in('status', ['pending', 'awaiting_verification']);
     }
 
     const employeeInfo = unwrapRelation(
       row.employee as
-        | {
-            full_name?: string;
-            employment_status?: string;
-            auth_user_id?: string | null;
-          }
-        | Array<{
-            full_name?: string;
-            employment_status?: string;
-            auth_user_id?: string | null;
-          }>
+        | { employment_status?: string; auth_user_id?: string | null }
+        | Array<{ employment_status?: string; auth_user_id?: string | null }>
         | null
     );
     const companyInfo = unwrapRelation(
       row.company as { name?: string } | Array<{ name?: string }> | null
     );
 
-    if (status === 'pending' && employeeInfo?.auth_user_id) {
+    if ((status === 'pending' || status === 'awaiting_verification') && employeeInfo?.auth_user_id) {
       status = 'accepted';
     }
 
     res.json({
       status,
       company_name: companyInfo?.name || 'PEOPLORA Workspace',
-      employee_name: employeeInfo?.full_name || 'Team Member',
-      masked_email: maskEmail(row.email),
       role: row.role,
       expires_at: row.expires_at,
     });
   })
 );
 
-// Public acceptance endpoint: verifies email match, atomically claims single-use token, creates Auth user & links profile
+// Public claim endpoint: verifies token + Employee ID safeguard, locks invitation to claimed_email
+// in awaiting_verification status so frontend can trigger Supabase Auth signUp + email verification.
 router.post(
-  '/invitations/accept',
-  acceptRateLimiter,
+  '/invitations/claim',
+  claimRateLimiter,
   asyncHandler(async (req, res) => {
-    const parsed = acceptInvitationSchema.parse(req.body);
+    const parsed = claimInvitationSchema.parse(req.body);
     if (parsed.confirm_password !== undefined && parsed.password !== parsed.confirm_password) {
       throw new ApiError(400, 'Passwords do not match.', 'PASSWORD_MISMATCH');
     }
@@ -315,7 +292,7 @@ router.post(
     if (!adminClient) {
       throw new ApiError(
         503,
-        'Invitation activation is temporarily unavailable. Contact your administrator.',
+        'Invitation registration is temporarily unavailable. Contact your administrator.',
         'SERVICE_UNAVAILABLE'
       );
     }
@@ -327,12 +304,11 @@ router.post(
         id,
         company_id,
         employee_id,
-        email,
         role,
         status,
         expires_at,
         company:companies(name),
-        employee:employees!invitations_employee_id_fkey(id, company_id, full_name, email, role, auth_user_id, employment_status)
+        employee:employees!invitations_employee_id_fkey(id, company_id, employee_code, full_name, auth_user_id, employment_status)
       `)
       .eq('token_hash', tokenHash)
       .maybeSingle();
@@ -357,39 +333,36 @@ router.post(
     if (effectiveStatus === 'accepted') {
       throw new ApiError(
         409,
-        'This invitation has already been accepted. Please sign in with your email and password.',
+        'This invitation has already been accepted. Please sign in with your work email and password.',
         'INVITATION_ALREADY_ACCEPTED'
+      );
+    }
+    if (effectiveStatus === 'awaiting_verification') {
+      throw new ApiError(
+        409,
+        'This invitation has already been claimed and is awaiting email verification. Check your inbox or ask your administrator for a new link.',
+        'INVITATION_AWAITING_VERIFICATION'
       );
     }
     if (effectiveStatus === 'revoked') {
       throw new ApiError(
         410,
-        'This invitation has been revoked. Please ask your administrator for a new invite.',
+        'This invitation has been revoked. Please ask your administrator for a new link.',
         'INVITATION_REVOKED'
       );
     }
     if (effectiveStatus === 'expired') {
-      if (invitation.status === 'pending') {
+      if (invitation.status === 'pending' || invitation.status === 'awaiting_verification') {
         await adminClient
           .from('invitations')
           .update({ status: 'expired' })
           .eq('id', invitation.id)
-          .eq('status', 'pending');
+          .in('status', ['pending', 'awaiting_verification']);
       }
       throw new ApiError(
         410,
-        'This invitation link has expired. Please ask your administrator to send a new invitation.',
+        'This invitation link has expired. Please ask your administrator for a new invitation.',
         'INVITATION_EXPIRED'
-      );
-    }
-
-    const submittedEmail = parsed.email.toLowerCase();
-    const invitedEmail = invitation.email.toLowerCase();
-    if (submittedEmail !== invitedEmail) {
-      throw new ApiError(
-        403,
-        'Email address does not match this invitation.',
-        'INVITE_EMAIL_MISMATCH'
       );
     }
 
@@ -398,18 +371,16 @@ router.post(
         | {
             id: string;
             company_id: string;
+            employee_code: string;
             full_name: string;
-            email: string;
-            role: string;
             auth_user_id: string | null;
             employment_status: string;
           }
         | Array<{
             id: string;
             company_id: string;
+            employee_code: string;
             full_name: string;
-            email: string;
-            role: string;
             auth_user_id: string | null;
             employment_status: string;
           }>
@@ -423,7 +394,7 @@ router.post(
     if (employee.auth_user_id) {
       throw new ApiError(
         409,
-        'This account has already been activated. Please sign in instead.',
+        'This employee account has already been activated. Please sign in instead.',
         'ALREADY_ACCEPTED'
       );
     }
@@ -436,11 +407,43 @@ router.post(
       );
     }
 
-    // Atomically claim the single-use invitation BEFORE creating the Auth user to prevent race conditions
+    // Forwarded/leaked link safeguard: invitee must confirm the Employee ID shared separately
+    if (normalizeEmployeeCode(parsed.employee_code) !== normalizeEmployeeCode(employee.employee_code)) {
+      throw new ApiError(
+        403,
+        'Employee ID does not match this invitation. Confirm your Employee ID with your Company Owner or HR administrator.',
+        'EMPLOYEE_CODE_MISMATCH'
+      );
+    }
+
+    const submittedEmail = parsed.email.toLowerCase();
+
+    // Ensure email is not already assigned to another employee in this company
+    const { data: dupEmp } = await adminClient
+      .from('employees')
+      .select('id')
+      .eq('company_id', invitation.company_id)
+      .ilike('email', submittedEmail)
+      .maybeSingle();
+
+    if (dupEmp && dupEmp.id !== employee.id) {
+      throw new ApiError(
+        409,
+        'This work email address is already linked to another employee in this workspace.',
+        'EMAIL_IN_USE'
+      );
+    }
+
+    // Atomically lock invitation to this single email address until email verification completes
     const nowIso = new Date().toISOString();
     const { data: claimed, error: claimError } = await adminClient
       .from('invitations')
-      .update({ status: 'accepted', accepted_at: nowIso })
+      .update({
+        status: 'awaiting_verification',
+        claimed_email: submittedEmail,
+        email: submittedEmail,
+        claimed_at: nowIso,
+      })
       .eq('id', invitation.id)
       .eq('status', 'pending')
       .gt('expires_at', nowIso)
@@ -448,55 +451,226 @@ router.post(
       .maybeSingle();
 
     if (claimError) {
-      throw mapDatabaseError(claimError, 'Could not accept invitation.');
+      if (claimError.code === '23505') {
+        throw new ApiError(
+          409,
+          'This email address already has a pending invitation verification.',
+          'CLAIM_EMAIL_CONFLICT'
+        );
+      }
+      throw mapInvitationDbError(claimError, 'Could not reserve this invitation.');
     }
 
     if (!claimed) {
       throw new ApiError(
         409,
-        'This invitation has already been used or expired.',
+        'This invitation has already been claimed or expired.',
         'INVITATION_UNAVAILABLE'
       );
     }
 
-    const revertInvitationClaim = async () => {
-      await adminClient
-        .from('invitations')
-        .update({ status: 'pending', accepted_at: null })
-        .eq('id', invitation.id)
-        .eq('status', 'accepted');
-    };
+    const companyInfo = unwrapRelation(
+      invitation.company as { name?: string } | Array<{ name?: string }> | null
+    );
 
-    const createAuthRes = await adminClient.auth.admin.createUser({
-      email: invitedEmail,
-      password: parsed.password,
-      email_confirm: true,
-      user_metadata: {
-        full_name: employee.full_name,
-      },
+    res.status(200).json({
+      ok: true,
+      claimed_email: submittedEmail,
+      employee_name: employee.full_name,
+      company_name: companyInfo?.name || 'PEOPLORA Workspace',
+      role: invitation.role,
     });
+  })
+);
 
-    if (createAuthRes.error || !createAuthRes.data.user?.id) {
-      await revertInvitationClaim().catch(() => undefined);
-      const errMsg = (createAuthRes.error?.message || '').toLowerCase();
-      if (errMsg.includes('already') || errMsg.includes('exists') || errMsg.includes('registered')) {
-        throw new ApiError(
-          409,
-          'An account with this email already exists. Please sign in with your existing password or contact your administrator.',
-          'ACCOUNT_EXISTS'
-        );
-      }
-      console.error('[PEOPLORA Accept Invite Auth Error]', createAuthRes.error?.message || 'unknown');
-      throw new ApiError(400, 'Could not create your login account. Please try again.', 'AUTH_CREATE_FAILED');
+// Public rollback endpoint: if Supabase Auth signUp fails after claiming, safely revert
+// ONLY if still unlinked (claimed_auth_user_id IS NULL) and email matches.
+router.post(
+  '/invitations/release',
+  claimRateLimiter,
+  asyncHandler(async (req, res) => {
+    const parsed = releaseInvitationSchema.parse(req.body);
+    if (!isValidInvitationTokenFormat(parsed.token)) {
+      throw new ApiError(400, 'Invalid invitation token.', 'INVALID_INVITATION_TOKEN');
     }
 
-    const authUserId = createAuthRes.data.user.id;
+    const adminClient = createAdminSupabaseClient();
+    if (!adminClient) {
+      res.json({ ok: false });
+      return;
+    }
 
-    // Bind the authenticated user strictly to the invited employee record and backend-enforced role
+    const tokenHash = hashInvitationToken(parsed.token);
+    await adminClient
+      .from('invitations')
+      .update({
+        status: 'pending',
+        claimed_email: null,
+        email: null,
+        claimed_at: null,
+      })
+      .eq('token_hash', tokenHash)
+      .eq('status', 'awaiting_verification')
+      .is('claimed_auth_user_id', null)
+      .eq('claimed_email', parsed.email.toLowerCase());
+
+    res.json({ ok: true });
+  })
+);
+
+// Authenticated completion endpoint: invoked after the invitee clicks Supabase's email
+// verification link. Strictly trusts verified JWT email + DB invitation row ONLY.
+router.post(
+  '/invitations/complete',
+  requireSupabaseUser,
+  asyncHandler(async (req, res) => {
+    const { userId, email, emailVerified } = req.auth!;
+    if (!emailVerified) {
+      throw new ApiError(
+        403,
+        'Please verify your email address before activating your account.',
+        'EMAIL_NOT_VERIFIED'
+      );
+    }
+
+    const adminClient = createAdminSupabaseClient();
+    if (!adminClient) {
+      throw new ApiError(
+        503,
+        'Account activation is temporarily unavailable. Contact your administrator.',
+        'SERVICE_UNAVAILABLE'
+      );
+    }
+
+    const verifiedEmail = email.trim().toLowerCase();
+
+    // Prevent duplicate linking of an Auth account to multiple employees/companies
+    const { data: existingProfile } = await adminClient
+      .from('employees')
+      .select('id, role, company_id')
+      .eq('auth_user_id', userId)
+      .maybeSingle();
+
+    if (existingProfile) {
+      throw new ApiError(
+        409,
+        'Your account is already linked to a workspace.',
+        'ALREADY_LINKED'
+      );
+    }
+
+    const { data: invitation, error: fetchError } = await adminClient
+      .from('invitations')
+      .select(`
+        id,
+        company_id,
+        employee_id,
+        role,
+        status,
+        expires_at,
+        claimed_email,
+        company:companies(name),
+        employee:employees!invitations_employee_id_fkey(id, company_id, full_name, auth_user_id, employment_status)
+      `)
+      .eq('claimed_email', verifiedEmail)
+      .eq('status', 'awaiting_verification')
+      .maybeSingle();
+
+    if (fetchError) {
+      throw mapInvitationDbError(fetchError, 'Unable to check invitation activation.');
+    }
+
+    if (!invitation) {
+      throw new ApiError(
+        404,
+        'No pending invitation awaiting verification was found for this email address.',
+        'NO_PENDING_INVITATION'
+      );
+    }
+
+    if (invitation.role !== 'hr_admin' && invitation.role !== 'employee') {
+      throw new ApiError(
+        403,
+        'Company Owner accounts cannot be activated via invitation.',
+        'FORBIDDEN_INVITE_ROLE'
+      );
+    }
+
+    if (deriveInvitationStatus(invitation) === 'expired') {
+      await adminClient
+        .from('invitations')
+        .update({ status: 'expired' })
+        .eq('id', invitation.id)
+        .eq('status', 'awaiting_verification');
+      throw new ApiError(
+        410,
+        'This invitation has expired. Please ask your administrator for a new invitation link.',
+        'INVITATION_EXPIRED'
+      );
+    }
+
+    const employee = unwrapRelation(
+      invitation.employee as
+        | {
+            id: string;
+            company_id: string;
+            full_name: string;
+            auth_user_id: string | null;
+            employment_status: string;
+          }
+        | Array<{
+            id: string;
+            company_id: string;
+            full_name: string;
+            auth_user_id: string | null;
+            employment_status: string;
+          }>
+        | null
+    );
+
+    if (!employee || employee.company_id !== invitation.company_id) {
+      throw new ApiError(404, 'Associated employee profile was not found.', 'NOT_FOUND');
+    }
+    if (employee.auth_user_id) {
+      throw new ApiError(409, 'This employee account has already been activated.', 'ALREADY_ACCEPTED');
+    }
+    if (employee.employment_status !== 'active') {
+      throw new ApiError(403, 'This employee record is inactive.', 'ACCOUNT_INACTIVE');
+    }
+
+    // Atomically mark invitation accepted before binding employee row
+    const nowIso = new Date().toISOString();
+    const { data: acceptedInvite, error: acceptError } = await adminClient
+      .from('invitations')
+      .update({
+        status: 'accepted',
+        accepted_at: nowIso,
+        claimed_auth_user_id: userId,
+      })
+      .eq('id', invitation.id)
+      .eq('status', 'awaiting_verification')
+      .eq('claimed_email', verifiedEmail)
+      .gt('expires_at', nowIso)
+      .select('id')
+      .maybeSingle();
+
+    if (acceptError) {
+      throw mapInvitationDbError(acceptError, 'Failed to finalize invitation acceptance.');
+    }
+    if (!acceptedInvite) {
+      throw new ApiError(
+        409,
+        'This invitation has already been accepted or expired.',
+        'INVITATION_UNAVAILABLE'
+      );
+    }
+
+    // Bind authenticated user to the pre-created employee record with backend-assigned role & company
     const { data: linkedEmployee, error: linkError } = await adminClient
       .from('employees')
       .update({
-        auth_user_id: authUserId,
+        auth_user_id: userId,
+        email: verifiedEmail,
         role: invitation.role,
       })
       .eq('id', employee.id)
@@ -506,12 +680,17 @@ router.post(
       .maybeSingle();
 
     if (linkError || !linkedEmployee) {
-      await adminClient.auth.admin.deleteUser(authUserId).catch((cleanupErr) => {
-        console.error('[PEOPLORA Accept Invite Cleanup Error]', cleanupErr);
-      });
-      await revertInvitationClaim().catch(() => undefined);
+      await adminClient
+        .from('invitations')
+        .update({
+          status: 'awaiting_verification',
+          accepted_at: null,
+          claimed_auth_user_id: null,
+        })
+        .eq('id', invitation.id)
+        .eq('status', 'accepted');
       if (linkError) {
-        throw mapDatabaseError(linkError, 'Failed to link your account to the workspace.');
+        throw mapInvitationDbError(linkError, 'Failed to link your account to the workspace.');
       }
       throw new ApiError(409, 'This employee account has already been activated.', 'ALREADY_ACCEPTED');
     }
@@ -525,7 +704,7 @@ router.post(
         action: 'invitation.accepted',
         entity_type: 'invitation',
         entity_id: invitation.id,
-        summary: `${employee.full_name} accepted ${invitation.role} invitation (${invitedEmail})`,
+        summary: `${employee.full_name} verified email and activated ${invitation.role} account`,
       })
       .then(() => undefined, () => undefined);
 
@@ -536,8 +715,8 @@ router.post(
     res.status(200).json({
       ok: true,
       role: invitation.role,
-      email: invitedEmail,
       company_name: companyInfo?.name || 'PEOPLORA Workspace',
+      employee_name: employee.full_name,
     });
   })
 );
@@ -609,7 +788,7 @@ router.get(
   })
 );
 
-// Authenticated create / resend invitation for an unlinked employee in the same company
+// Authenticated create / regenerate invitation link for an unlinked employee in the same company
 router.post(
   '/invitations',
   requireSupabaseUser,
@@ -622,7 +801,7 @@ router.post(
 
     const { data: targetEmployee, error: fetchError } = await supabase
       .from('employees')
-      .select('id, full_name, email, role, auth_user_id, employment_status')
+      .select('id, full_name, role, auth_user_id, employment_status')
       .eq('company_id', company!.id)
       .eq('id', employee_id)
       .maybeSingle();
@@ -637,7 +816,6 @@ router.post(
     const issued = await issueEmployeeInvitation({
       supabase,
       companyId: company!.id,
-      companyName: company!.name,
       actorId: actor!.id,
       actorRole: actor!.role,
       employee: targetEmployee,
@@ -648,7 +826,7 @@ router.post(
   })
 );
 
-// Authenticated revoke pending invitation (HR cannot revoke HR/Admin invitations)
+// Authenticated revoke pending or awaiting_verification invitation
 router.post(
   '/invitations/:id/revoke',
   requireSupabaseUser,
@@ -660,7 +838,7 @@ router.post(
 
     const { data: existing, error: fetchError } = await supabase
       .from('invitations')
-      .select('id, role, status, email')
+      .select('id, role, status')
       .eq('company_id', company!.id)
       .eq('id', req.params.id)
       .maybeSingle();
@@ -674,8 +852,8 @@ router.post(
 
     assertCanInviteRole(actor!.role, existing.role);
 
-    if (existing.status !== 'pending') {
-      throw new ApiError(409, 'Only pending invitations can be revoked.', 'INVALID_STATUS');
+    if (existing.status !== 'pending' && existing.status !== 'awaiting_verification') {
+      throw new ApiError(409, 'Only active invitations can be revoked.', 'INVALID_STATUS');
     }
 
     const { error: updateError } = await supabase
@@ -683,7 +861,7 @@ router.post(
       .update({ status: 'revoked' })
       .eq('company_id', company!.id)
       .eq('id', existing.id)
-      .eq('status', 'pending');
+      .in('status', ['pending', 'awaiting_verification']);
 
     if (updateError) {
       throw mapDatabaseError(updateError, 'Failed to revoke invitation.');
@@ -696,7 +874,7 @@ router.post(
       action: 'invitation.revoked',
       entity_type: 'invitation',
       entity_id: existing.id,
-      summary: `Revoked ${existing.role} invitation for ${existing.email}`,
+      summary: `Revoked ${existing.role} invitation`,
     });
 
     res.json({ ok: true, id: existing.id, status: 'revoked' });

@@ -68,3 +68,53 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 
   return json as T;
 }
+
+export async function apiDownloadBlob(
+  path: string,
+  fallbackFilename: string
+): Promise<{ blob: Blob; filename: string }> {
+  const headers = new Headers();
+  const client = getSupabaseClient();
+  if (client) {
+    const { data } = await client.auth.getSession();
+    const token = data.session?.access_token;
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 30_000);
+  let response: Response;
+  try {
+    response = await fetch(path, { method: 'GET', headers, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiClientError(408, 'Export timed out. Please try again.', 'TIMEOUT');
+    }
+    throw new ApiClientError(0, 'Network error while downloading report.', 'NETWORK_ERROR');
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  if (!response.ok) {
+    let message = `Export failed with status ${response.status}.`;
+    let code = 'EXPORT_FAILED';
+    try {
+      const json = (await response.json()) as Record<string, unknown>;
+      if (typeof json.error === 'string' && json.error.trim()) message = json.error;
+      if (typeof json.code === 'string') code = json.code;
+    } catch {
+      // Non-JSON error body
+    }
+    throw new ApiClientError(response.status, message, code);
+  }
+
+  const disposition = response.headers.get('content-disposition') || '';
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const rawName = match?.[1] || fallbackFilename;
+  const filename = rawName.replace(/[^a-zA-Z0-9._-]/g, '_') || fallbackFilename;
+  const blob = await response.blob();
+  return { blob, filename };
+}
+

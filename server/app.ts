@@ -12,6 +12,7 @@ import salariesRouter from './routes/salaries.ts';
 import notificationsRouter from './routes/notifications.ts';
 import consentsRouter from './routes/consents.ts';
 import invitationsRouter from './routes/invitations.ts';
+import reportsRouter from './routes/reports.ts';
 
 export function createApiApp() {
   const app = express();
@@ -32,6 +33,7 @@ export function createApiApp() {
   app.use('/api', notificationsRouter);
   app.use('/api', consentsRouter);
   app.use('/api', invitationsRouter);
+  app.use('/api', reportsRouter);
 
   app.use('/api/*', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.', code: 'NOT_FOUND' });

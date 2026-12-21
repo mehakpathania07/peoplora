@@ -172,7 +172,7 @@ export function ThemePullCord() {
         <motion.div
           aria-hidden="true"
           style={{ height: cordHeight }}
-          className="relative w-[1.5px] rounded-full bg-gradient-to-b from-[#29101F]/75 via-[#29101F]/55 to-[#FF2D95]/70 dark:from-[#F2C9D8]/80 dark:via-[#F2C9D8]/55 dark:to-[#007BA7]/85"
+          className="relative w-[1.5px] rounded-full brand-cord-gradient"
         />
 
         <motion.button
@@ -190,7 +190,7 @@ export function ThemePullCord() {
           style={{ scale: prefersReducedMotion ? 1 : handleScale, touchAction: 'none' }}
           whileHover={prefersReducedMotion ? undefined : { y: 1.5 }}
           className={[
-            'pointer-events-auto relative -mt-px flex flex-col items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2D95] focus-visible:ring-offset-2 focus-visible:ring-offset-transparent',
+            'pointer-events-auto relative -mt-px flex flex-col items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-transparent',
             isDragging ? 'cursor-grabbing' : 'cursor-grab',
           ].join(' ')}
         >
@@ -205,15 +205,15 @@ export function ThemePullCord() {
             className={[
               'relative w-5 h-7 rounded-full flex items-center justify-center border transition-colors duration-300',
               isDark
-                ? 'bg-gradient-to-b from-[#29101F] to-[#100B13] border-[#F2C9D8]/35 text-[#F2C9D8] shadow-[0_4px_12px_rgba(255,45,149,0.22)]'
+                ? 'bg-gradient-to-b from-[#29101F] to-[#100B13] border-[#F2C9D8]/35 text-[#F2C9D8] shadow-[0_4px_12px_var(--brand-accent-glow)]'
                 : 'bg-gradient-to-b from-[#FFFFFF] to-[#F2C9D8]/75 border-[#29101F]/18 text-[#29101F] shadow-[0_4px_10px_rgba(41,16,31,0.14)]',
-              armed ? 'ring-2 ring-[#FF2D95]/60 dark:ring-[#007BA7]/70' : '',
+              armed ? 'ring-2 ring-[var(--brand-accent-ring)] dark:ring-[#007BA7]/70' : '',
             ].join(' ')}
           >
             {isDark ? (
               <Moon className="h-2.5 w-2.5 text-[#F2C9D8]" />
             ) : (
-              <Sun className="h-2.5 w-2.5 text-[#b01b67]" />
+              <Sun className="h-2.5 w-2.5 brand-accent-text" />
             )}
           </span>
 

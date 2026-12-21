@@ -15,6 +15,23 @@
   --color-blush-mist: #F2C9D8;
 }
 
+:root {
+  --brand-accent: #FF2D95;
+  --brand-accent-rgb: 255, 45, 149;
+  --brand-accent-light: #FF4AA3;
+  --brand-accent-dark: #E02784;
+  --brand-accent-hover: #D3257C;
+  --brand-accent-on: #FFFFFF;
+  --brand-accent-text-light: #B01B67;
+  --brand-accent-text-dark: #FF6EB5;
+  --brand-accent-soft: rgba(255, 45, 149, 0.11);
+  --brand-accent-soft-dark: rgba(255, 45, 149, 0.18);
+  --brand-accent-border: rgba(255, 45, 149, 0.28);
+  --brand-accent-border-strong: rgba(255, 45, 149, 0.52);
+  --brand-accent-ring: rgba(255, 45, 149, 0.44);
+  --brand-accent-glow: rgba(255, 45, 149, 0.40);
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);
@@ -22,6 +39,11 @@
     -moz-osx-font-smoothing: grayscale;
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--brand-accent);
   }
 
   h1, h2, h3, h4, .font-display {
@@ -125,6 +147,7 @@
   border: 1px solid rgba(41, 16, 31, 0.09);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 0 0 1px rgba(var(--brand-accent-rgb), 0.04),
     0 10px 28px -18px rgba(41, 16, 31, 0.16);
 }
 
@@ -139,6 +162,7 @@
   border: 1px solid rgba(242, 201, 216, 0.14);
   box-shadow:
     inset 0 1px 0 rgba(242, 201, 216, 0.14),
+    inset 0 0 0 1px rgba(var(--brand-accent-rgb), 0.06),
     0 14px 36px -20px rgba(0, 0, 0, 0.62);
 }
 
@@ -207,14 +231,14 @@
   }
 }
 
-/* Subtle ambient canvas atmosphere — translucent glass surfaces breathe cleanly over it */
+/* Subtle ambient canvas atmosphere — preserves burgundy/plum base with gentle brand accent glow */
 .peoplora-canvas {
   background-color: #F6F1F3;
   background-image:
     radial-gradient(at 0% 0%, rgba(242, 201, 216, 0.52) 0px, transparent 54%),
     radial-gradient(at 100% 0%, rgba(124, 34, 92, 0.08) 0px, transparent 48%),
     radial-gradient(at 88% 88%, rgba(0, 123, 167, 0.08) 0px, transparent 52%),
-    radial-gradient(at 20% 100%, rgba(255, 45, 149, 0.08) 0px, transparent 52%);
+    radial-gradient(at 20% 100%, rgba(var(--brand-accent-rgb), 0.08) 0px, transparent 52%);
 }
 
 .dark .peoplora-canvas {
@@ -223,7 +247,127 @@
     radial-gradient(at 0% 0%, rgba(62, 21, 49, 0.88) 0px, transparent 56%),
     radial-gradient(at 100% 0%, rgba(41, 16, 31, 0.78) 0px, transparent 50%),
     radial-gradient(at 88% 92%, rgba(0, 123, 167, 0.16) 0px, transparent 50%),
-    radial-gradient(at 20% 100%, rgba(255, 45, 149, 0.10) 0px, transparent 52%);
+    radial-gradient(at 20% 100%, rgba(var(--brand-accent-rgb), 0.10) 0px, transparent 52%);
+}
+
+/* Centralized dynamic Brand Accent utilities */
+.brand-btn-primary {
+  background-image: linear-gradient(180deg, var(--brand-accent-light), var(--brand-accent-dark));
+  color: var(--brand-accent-on);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 8px 20px -10px var(--brand-accent-glow);
+}
+
+.brand-btn-primary:hover:not(:disabled) {
+  background-image: linear-gradient(180deg, var(--brand-accent), var(--brand-accent-hover));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 10px 24px -10px var(--brand-accent-glow);
+}
+
+.brand-pill-active {
+  background-image: linear-gradient(180deg, var(--brand-accent-light), var(--brand-accent-dark));
+  color: var(--brand-accent-on);
+  border-color: var(--brand-accent-border-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 6px 16px -8px var(--brand-accent-glow);
+}
+
+.brand-nav-mobile-active {
+  background-color: var(--brand-accent-soft);
+  border: 1px solid var(--brand-accent-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.dark .brand-nav-mobile-active {
+  background-color: var(--brand-accent-soft-dark);
+  border-color: var(--brand-accent-border-strong);
+  box-shadow: inset 0 1px 0 rgba(var(--brand-accent-rgb), 0.18);
+}
+
+.brand-accent-text {
+  color: var(--brand-accent-text-light);
+}
+
+.dark .brand-accent-text {
+  color: var(--brand-accent-text-dark);
+}
+
+.brand-accent-soft {
+  background-color: var(--brand-accent-soft);
+  border: 1px solid var(--brand-accent-border);
+}
+
+.dark .brand-accent-soft {
+  background-color: var(--brand-accent-soft-dark);
+  border-color: var(--brand-accent-border-strong);
+}
+
+.brand-accent-badge {
+  background-color: var(--brand-accent);
+  color: var(--brand-accent-on);
+  box-shadow: 0 2px 8px -2px var(--brand-accent-glow);
+}
+
+.brand-accent-bar {
+  background-image: linear-gradient(90deg, var(--brand-accent), #007BA7);
+}
+
+.brand-filter-active {
+  background-color: var(--brand-accent-soft);
+  color: var(--brand-accent-text-light);
+  box-shadow: inset 0 0 0 1px var(--brand-accent-border);
+}
+
+.dark .brand-filter-active {
+  background-color: var(--brand-accent-soft-dark);
+  color: var(--brand-accent-text-dark);
+  box-shadow: inset 0 0 0 1px var(--brand-accent-border-strong);
+}
+
+.brand-notif-unread {
+  background-color: rgba(var(--brand-accent-rgb), 0.08);
+}
+
+.dark .brand-notif-unread {
+  background-color: rgba(var(--brand-accent-rgb), 0.12);
+}
+
+.brand-card-accent {
+  border-top: 2px solid rgba(var(--brand-accent-rgb), 0.35);
+}
+
+.dark .brand-card-accent {
+  border-top-color: rgba(var(--brand-accent-rgb), 0.45);
+}
+
+.brand-input-focus:focus {
+  border-color: var(--brand-accent-border-strong);
+  box-shadow: 0 0 0 2px var(--brand-accent-ring);
+}
+
+.brand-focus-ring:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--brand-accent);
+}
+
+.brand-accent-checkbox {
+  accent-color: var(--brand-accent);
+}
+
+.brand-cord-gradient {
+  background-image: linear-gradient(180deg, rgba(41, 16, 31, 0.75), rgba(41, 16, 31, 0.55), rgba(var(--brand-accent-rgb), 0.7));
+}
+
+.dark .brand-cord-gradient {
+  background-image: linear-gradient(180deg, rgba(242, 201, 216, 0.8), rgba(242, 201, 216, 0.55), rgba(0, 123, 167, 0.85));
+}
+
+/* Subtle accent highlight on native dropdown option selection where supported */
+select option:checked {
+  background-color: rgba(var(--brand-accent-rgb), 0.16);
 }
 
 /* Tactile iOS safe-area & smooth scrolling helpers */

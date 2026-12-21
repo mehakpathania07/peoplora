@@ -206,7 +206,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
             { label: 'On leave', value: data?.on_leave_today ?? 0, hint: '' },
             { label: 'Pending leave', value: data?.pending_leave_requests ?? 0, hint: '' },
           ].map((item) => (
-            <Card key={item.label} className="p-5">
+            <Card key={item.label} className="p-5 brand-card-accent">
               <div className="text-xs text-[#29101F]/65 dark:text-[#F2C9D8]/65">{item.label}</div>
               <div className="flex items-baseline gap-2 mt-2">
                 <div className="font-mono tabular-nums text-2xl sm:text-3xl font-semibold text-[#100B13] dark:text-white">
@@ -249,7 +249,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
             <button
               type="button"
               onClick={() => onNavigate('salaries')}
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#FF2D95] hover:underline w-fit cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold brand-accent-text hover:underline w-fit cursor-pointer"
             >
               View &amp; download PDF
               <ArrowRight className="h-3.5 w-3.5" />
@@ -326,7 +326,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                       </div>
                       <div className="h-1.5 rounded-full bg-[#F6F1F3] dark:bg-[#29101F] overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-[#FF2D95] to-[#007BA7]"
+                          className="h-full rounded-full brand-accent-bar transition-all duration-300"
                           style={{ width: `${widthPct}%` }}
                         />
                       </div>

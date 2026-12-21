@@ -8,7 +8,12 @@ export type JobStatus = 'open' | 'paused' | 'closed';
 export type CandidateStatus = 'applied' | 'screening' | 'interview' | 'offered' | 'hired' | 'rejected';
 export type SalaryPaymentStatus = 'draft' | 'verified' | 'paid';
 export type AnnouncementCategory = 'general' | 'policy' | 'event' | 'holiday';
-export type InvitationStatus = 'pending' | 'accepted' | 'expired' | 'revoked';
+export type InvitationStatus =
+  | 'pending'
+  | 'awaiting_verification'
+  | 'accepted'
+  | 'expired'
+  | 'revoked';
 
 export interface Company {
   id: string;
@@ -71,7 +76,7 @@ export interface Employee {
   auth_user_id: string | null;
   employee_code: string;
   full_name: string;
-  email: string;
+  email: string | null;
   phone: string;
   role: UserRole;
   department_id: string | null;
@@ -102,7 +107,7 @@ export interface InvitationRecord {
   id: string;
   company_id: string;
   employee_id: string;
-  email: string;
+  email: string | null;
   role: 'hr_admin' | 'employee';
   status: InvitationStatus;
   expires_at: string;
@@ -308,7 +313,7 @@ export interface AuthProfileResponse {
 }
 
 export interface AppRoute {
-  key: 'dashboard' | 'employees' | 'attendance' | 'leaves' | 'recruitment' | 'salaries' | 'setup' | 'settings';
+  key: 'dashboard' | 'employees' | 'attendance' | 'leaves' | 'recruitment' | 'salaries' | 'reports' | 'setup' | 'settings';
   label: string;
 }
 

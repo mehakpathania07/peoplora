@@ -2,7 +2,7 @@ import * as React from 'react';
 import { cn } from '../../lib/utils.ts';
 
 const baseFieldClass =
-  'w-full rounded-xl border border-[#29101F]/14 dark:border-[#F2C9D8]/18 bg-white/78 dark:bg-[#1a101d]/76 px-3.5 py-2 text-base sm:text-sm text-[#100B13] dark:text-[#F6F1F3] placeholder:text-[#29101F]/45 dark:placeholder:text-[#F2C9D8]/42 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[inset_0_1px_0_rgba(242,201,216,0.06)] transition-all duration-150 focus:outline-none focus:bg-white dark:focus:bg-[#1e1222] focus:ring-2 focus:ring-[#FF2D95]/45 focus:border-[#FF2D95]/75 disabled:opacity-50 disabled:cursor-not-allowed';
+  'w-full rounded-xl border border-[#29101F]/14 dark:border-[#F2C9D8]/18 bg-white/78 dark:bg-[#1a101d]/76 px-3.5 py-2 text-base sm:text-sm text-[#100B13] dark:text-[#F6F1F3] placeholder:text-[#29101F]/45 dark:placeholder:text-[#F2C9D8]/42 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[inset_0_1px_0_rgba(242,201,216,0.06)] transition-all duration-150 focus:outline-none focus:bg-white dark:focus:bg-[#1e1222] brand-input-focus disabled:opacity-50 disabled:cursor-not-allowed';
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
   ({ className, ...props }, ref) => (

@@ -22,11 +22,9 @@ interface WorkspaceCatalog {
 
 interface IssuedInviteDialogState {
   employeeName: string;
-  email: string;
+  employeeCode: string;
   role: UserRole;
   inviteUrl: string | null;
-  emailSent: boolean;
-  emailReason?: string;
   expiresAt?: string;
 }
 
@@ -36,12 +34,14 @@ function InviteStatusText({ status }: { status?: InvitationStatus | null }) {
   }
   const colorMap: Record<InvitationStatus, string> = {
     pending: 'text-amber-700 dark:text-amber-300',
+    awaiting_verification: 'text-[#007BA7] dark:text-[#5cc2e6]',
     accepted: 'text-emerald-700 dark:text-emerald-300',
     expired: 'text-rose-700 dark:text-rose-300',
     revoked: 'text-[#29101F]/50 dark:text-[#F2C9D8]/50',
   };
   const labelMap: Record<InvitationStatus, string> = {
     pending: 'Pending',
+    awaiting_verification: 'Awaiting verification',
     accepted: 'Accepted',
     expired: 'Expired',
     revoked: 'Revoked',
@@ -186,7 +186,7 @@ export function EmployeesPage() {
     setForm({
       employee_code: emp.employee_code,
       full_name: emp.full_name,
-      email: emp.email,
+      email: emp.email || '',
       phone: emp.phone || '',
       role: emp.role,
       department_id: emp.department_id || '',
@@ -215,13 +215,37 @@ export function EmployeesPage() {
               address: form.address,
               emergency_contact: form.emergency_contact,
             }
-          : {
-              ...form,
+          : editing
+          ? {
+              employee_code: form.employee_code,
+              full_name: form.full_name,
+              phone: form.phone,
+              role: form.role,
               department_id: form.department_id || null,
               designation_id: form.designation_id || null,
               location_id: form.location_id || null,
               shift_id: form.shift_id || null,
               manager_id: form.manager_id || null,
+              joining_date: form.joining_date,
+              employment_type: form.employment_type,
+              address: form.address,
+              emergency_contact: form.emergency_contact,
+            }
+          : {
+              employee_code: form.employee_code,
+              full_name: form.full_name,
+              phone: form.phone,
+              role: form.role,
+              department_id: form.department_id || null,
+              designation_id: form.designation_id || null,
+              location_id: form.location_id || null,
+              shift_id: form.shift_id || null,
+              manager_id: form.manager_id || null,
+              joining_date: form.joining_date,
+              employment_type: form.employment_type,
+              address: form.address,
+              emergency_contact: form.emergency_contact,
+              send_invite: form.send_invite,
             };
 
       if (editing) {
@@ -233,34 +257,26 @@ export function EmployeesPage() {
       } else {
         const res = await apiFetch<{
           employee: Employee;
-          invite_sent: boolean;
           invite_url?: string | null;
-          email_reason?: string;
           invite_error?: string;
           invitation?: { expires_at?: string } | null;
         }>('/api/employees', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        if (payload && 'send_invite' in payload && payload.send_invite) {
+        if (form.send_invite) {
           if (res.invite_error) {
             showError(`Employee added, but invitation could not be created: ${res.invite_error}`);
           } else {
             setCopiedInviteUrl(false);
             setIssuedInvite({
               employeeName: res.employee.full_name,
-              email: res.employee.email,
+              employeeCode: res.employee.employee_code,
               role: res.employee.role,
               inviteUrl: res.invite_url ?? null,
-              emailSent: Boolean(res.invite_sent),
-              emailReason: res.email_reason,
               expiresAt: res.invitation?.expires_at,
             });
-            showSuccess(
-              res.invite_sent
-                ? 'Employee added and invitation email sent.'
-                : 'Employee added and single-use invitation link created.'
-            );
+            showSuccess('Employee added and single-use invitation link created.');
           }
         } else {
           showSuccess('Employee added successfully.');
@@ -307,8 +323,6 @@ export function EmployeesPage() {
       const res = await apiFetch<{
         invitation: { id: string; expires_at: string };
         invite_url: string | null;
-        email_sent: boolean;
-        email_reason?: string;
       }>('/api/invitations', {
         method: 'POST',
         body: JSON.stringify({ employee_id: emp.id }),
@@ -316,18 +330,12 @@ export function EmployeesPage() {
       setCopiedInviteUrl(false);
       setIssuedInvite({
         employeeName: emp.full_name,
-        email: emp.email,
+        employeeCode: emp.employee_code,
         role: emp.role,
         inviteUrl: res.invite_url,
-        emailSent: res.email_sent,
-        emailReason: res.email_reason,
         expiresAt: res.invitation.expires_at,
       });
-      showSuccess(
-        res.email_sent
-          ? `Invitation email sent to ${emp.email}.`
-          : `Single-use invitation link created for ${emp.full_name}.`
-      );
+      showSuccess(`Single-use invitation link created for ${emp.full_name}.`);
       await loadData();
     } catch (err) {
       showError(getErrorMessage(err));
@@ -470,7 +478,7 @@ export function EmployeesPage() {
               onClick={() => setStatusFilter(status)}
               className={`px-3 py-1.5 rounded-md text-xs font-medium capitalize transition-colors cursor-pointer whitespace-nowrap ${
                 statusFilter === status
-                  ? 'bg-white dark:bg-[#100B13] text-[#100B13] dark:text-white shadow-xs'
+                  ? 'brand-filter-active'
                   : 'text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:text-[#100B13] dark:hover:text-white'
               }`}
             >
@@ -525,7 +533,9 @@ export function EmployeesPage() {
                         <EmployeeAvatar name={emp.full_name} photoUrl={emp.photo_url} />
                         <div className="min-w-0">
                           <div className="font-medium text-[#100B13] dark:text-white truncate">{emp.full_name}</div>
-                          <div className="text-xs text-[#29101F]/60 dark:text-[#F2C9D8]/60 truncate">{emp.email}</div>
+                          <div className="text-xs text-[#29101F]/60 dark:text-[#F2C9D8]/60 truncate">
+                            {emp.email || 'Email pending verification'}
+                          </div>
                         </div>
                       </div>
                     </td>
@@ -566,11 +576,12 @@ export function EmployeesPage() {
                             disabled={inviteBusyId === emp.id}
                             onClick={() => void handleSendInvite(emp)}
                             title={
-                              emp.invitation_status === 'pending'
-                                ? 'Resend invitation'
-                                : 'Send invitation'
+                              emp.invitation_status === 'pending' ||
+                              emp.invitation_status === 'awaiting_verification'
+                                ? 'Regenerate invitation link'
+                                : 'Generate invitation link'
                             }
-                            aria-label={`Invite ${emp.full_name}`}
+                            aria-label={`Generate invitation link for ${emp.full_name}`}
                             className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#007BA7] dark:text-[#5cc2e6] hover:bg-[#007BA7]/10 cursor-pointer disabled:opacity-50"
                           >
                             <Mail className="h-4 w-4" />
@@ -664,18 +675,18 @@ export function EmployeesPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <Label htmlFor="emp-email">Work email</Label>
-                  <Input
-                    id="emp-email"
-                    type="email"
-                    required
-                    placeholder="employee@company.in"
-                    value={form.email}
-                    onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  />
-                </div>
+              <div className={editing ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : 'space-y-1.5'}>
+                {editing && (
+                  <div>
+                    <Label htmlFor="emp-email-display">Work email</Label>
+                    <Input
+                      id="emp-email-display"
+                      readOnly
+                      value={editing.email || 'Pending email verification'}
+                      className="opacity-80"
+                    />
+                  </div>
+                )}
                 <div>
                   <Label htmlFor="emp-phone">Phone</Label>
                   <Input
@@ -685,6 +696,11 @@ export function EmployeesPage() {
                     onChange={(e) => setForm({ ...form, phone: e.target.value })}
                   />
                 </div>
+                {!editing && (
+                  <p className="text-[11px] text-[#29101F]/60 dark:text-[#F2C9D8]/60">
+                    Invitees will enter and verify their own work email when accepting the invitation link.
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -852,10 +868,10 @@ export function EmployeesPage() {
                 checked={form.send_invite}
                 disabled={!inviteEnabled}
                 onChange={(e) => setForm({ ...form, send_invite: e.target.checked })}
-                className="mt-0.5 accent-[#FF2D95]"
+                className="mt-0.5 brand-accent-checkbox"
               />
               <span>
-                Generate a single-use invitation link (email is also sent when available)
+                Generate a single-use invitation link (share via Copy Link or WhatsApp)
                 {!inviteEnabled && (
                   <span className="block text-[11px] text-[#29101F]/50 dark:text-[#F2C9D8]/50">
                     Requires server-side <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> to issue and activate invitations.
@@ -898,7 +914,9 @@ export function EmployeesPage() {
             <div className="grid grid-cols-2 gap-y-3 gap-x-6 text-xs">
               <div>
                 <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Email</div>
-                <div className="text-[#100B13] dark:text-white font-medium mt-0.5 break-all">{viewing.email}</div>
+                <div className="text-[#100B13] dark:text-white font-medium mt-0.5 break-all">
+                  {viewing.email || 'Pending verification'}
+                </div>
               </div>
               <div>
                 <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Phone</div>
@@ -960,7 +978,7 @@ export function EmployeesPage() {
       <Dialog
         open={Boolean(issuedInvite)}
         onClose={() => setIssuedInvite(null)}
-        title="Invitation link ready"
+        title="Invitation link created"
         description={
           issuedInvite
             ? `Single-use ${roleLabel(issuedInvite.role)} invitation for ${issuedInvite.employeeName}`
@@ -981,28 +999,9 @@ export function EmployeesPage() {
 
           return (
             <div className="space-y-4 text-xs sm:text-sm">
-              <div
-                className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
-                  issuedInvite.emailSent
-                    ? 'border-emerald-600/25 bg-emerald-500/8 text-emerald-800 dark:text-emerald-200'
-                    : 'border-amber-600/25 bg-amber-500/8 text-amber-900 dark:text-amber-200'
-                }`}
-              >
-                {issuedInvite.emailSent ? (
-                  <>
-                    <strong>Email sent</strong> to <strong>{issuedInvite.email}</strong>. You can
-                    also copy or share the same single-use link below.
-                  </>
-                ) : (
-                  <>
-                    <strong>Invitation link created (email not sent).</strong>{' '}
-                    {issuedInvite.emailReason
-                      ? `${issuedInvite.emailReason} `
-                      : 'Email delivery is unavailable right now. '}
-                    The invitation is still active—copy or share the link below directly with{' '}
-                    <strong>{issuedInvite.email}</strong>.
-                  </>
-                )}
+              <div className="rounded-xl border border-emerald-600/25 bg-emerald-500/8 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-800 dark:text-emerald-200">
+                <strong>Invitation link created successfully.</strong> Share this single-use link
+                with <strong>{issuedInvite.employeeName}</strong> using Copy Link or WhatsApp below.
               </div>
 
               {issuedInvite.inviteUrl && (
@@ -1051,10 +1050,25 @@ export function EmployeesPage() {
                     )}
                   </div>
 
+                  <div className="rounded-xl border border-[#29101F]/12 dark:border-[#F2C9D8]/16 bg-[#F6F1F3]/75 dark:bg-[#29101F]/45 px-3.5 py-2.5 space-y-1 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[#29101F]/75 dark:text-[#F2C9D8]/75">
+                        Employee ID safeguard
+                      </span>
+                      <code className="font-mono font-semibold text-[#100B13] dark:text-white bg-white/80 dark:bg-[#100B13]/60 px-2 py-0.5 rounded border border-[#29101F]/10 dark:border-[#F2C9D8]/15">
+                        {issuedInvite.employeeCode}
+                      </code>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-[#29101F]/65 dark:text-[#F2C9D8]/65">
+                      Share this Employee ID separately—invitees must confirm it to claim the link
+                      (protects against forwarded links). It is not included in the WhatsApp message.
+                    </p>
+                  </div>
+
                   <p className="text-[11px] leading-relaxed text-[#29101F]/62 dark:text-[#F2C9D8]/62">
-                    Status remains <strong>Pending</strong> until {issuedInvite.employeeName} verifies
-                    their work email, creates a password, and activates their account. This raw link
-                    is shown only once
+                    Status remains <strong>Pending</strong> until {issuedInvite.employeeName}{' '}
+                    confirms their Employee ID, registers with their own work email and password,
+                    and verifies their email address. This raw link is shown only once
                     {expiresLabel ? ` and expires on ${expiresLabel}.` : '.'}
                   </p>
                 </div>

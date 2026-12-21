@@ -252,8 +252,8 @@ export function RecruitmentPage() {
             onClick={() => setTab('jobs')}
             className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
               tab === 'jobs'
-                ? 'bg-[#FF2D95] text-white'
-                : 'text-[#29101F]/70 dark:text-[#F2C9D8]/70'
+                ? 'brand-pill-active'
+                : 'text-[#29101F]/70 dark:text-[#F2C9D8]/70 hover:text-[#100B13] dark:hover:text-white'
             }`}
           >
             Job openings ({jobs.length})
@@ -263,8 +263,8 @@ export function RecruitmentPage() {
             onClick={() => setTab('candidates')}
             className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
               tab === 'candidates'
-                ? 'bg-[#FF2D95] text-white'
-                : 'text-[#29101F]/70 dark:text-[#F2C9D8]/70'
+                ? 'brand-pill-active'
+                : 'text-[#29101F]/70 dark:text-[#F2C9D8]/70 hover:text-[#100B13] dark:hover:text-white'
             }`}
           >
             Candidates ({candidates.length})

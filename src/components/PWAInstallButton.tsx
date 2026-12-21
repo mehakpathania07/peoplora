@@ -69,7 +69,7 @@ export function PWAInstallButton({ variant = 'header', className }: PWAInstallBu
           onClick={() => void handleClick()}
           aria-label="Install PEOPLORA App"
           className={cn(
-            'inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg text-xs font-medium bg-[#29101F] text-white hover:bg-[#3b172c] dark:bg-[#FF2D95] dark:hover:bg-[#e52383] shadow-xs transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap disabled:opacity-60',
+            'inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg text-xs font-medium bg-[#29101F] text-white hover:bg-[#3b172c] dark:bg-[var(--brand-accent)] dark:text-[var(--brand-accent-on)] dark:hover:opacity-90 shadow-xs transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap disabled:opacity-60',
             className
           )}
         >
@@ -97,7 +97,7 @@ export function PWAInstallButton({ variant = 'header', className }: PWAInstallBu
             </p>
           </div>
           <div className="flex items-start gap-3 rounded-xl border border-[#29101F]/10 dark:border-[#F2C9D8]/14 bg-[#F6F1F3]/70 dark:bg-[#29101F]/55 p-3.5">
-            <span className="h-7 w-7 rounded-lg bg-[#FF2D95]/12 dark:bg-[#FF2D95]/22 flex items-center justify-center shrink-0 text-[#FF2D95]">
+            <span className="h-7 w-7 rounded-lg brand-accent-soft flex items-center justify-center shrink-0 brand-accent-text">
               <PlusSquare className="h-4 w-4" />
             </span>
             <p className="text-xs leading-relaxed">

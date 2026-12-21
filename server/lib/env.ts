@@ -10,8 +10,6 @@ export interface ServerEnv {
   SUPABASE_ANON_KEY: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
   INVITE_EXPIRY_HOURS: number;
-  RESEND_API_KEY: string;
-  INVITE_FROM_EMAIL: string;
 }
 
 export function getServerEnv(): ServerEnv {
@@ -30,8 +28,6 @@ export function getServerEnv(): ServerEnv {
     SUPABASE_SERVICE_ROLE_KEY: supabaseServiceRoleKey,
     INVITE_EXPIRY_HOURS:
       Number.isFinite(expiryRaw) && expiryRaw >= 1 && expiryRaw <= 720 ? expiryRaw : 72,
-    RESEND_API_KEY: (process.env.RESEND_API_KEY || '').trim(),
-    INVITE_FROM_EMAIL: (process.env.INVITE_FROM_EMAIL || '').trim(),
   };
 }
 
@@ -79,9 +75,4 @@ export function isSupabaseServerConfigured(): boolean {
 export function isSupabaseInviteConfigured(): boolean {
   const env = getServerEnv();
   return Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);
-}
-
-export function isInviteEmailConfigured(): boolean {
-  const env = getServerEnv();
-  return Boolean(env.RESEND_API_KEY && env.INVITE_FROM_EMAIL);
 }

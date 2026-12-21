@@ -359,7 +359,7 @@ export function SalariesPage() {
             </div>
             <div>
               <span className="text-[#29101F]/60 dark:text-[#F2C9D8]/60 mr-2">Net payable:</span>
-              <span className="font-mono tabular-nums font-semibold text-sm text-[#FF2D95]">{formatINR(netPreview)}</span>
+              <span className="font-mono tabular-nums font-semibold text-sm brand-accent-text">{formatINR(netPreview)}</span>
             </div>
           </div>
 
