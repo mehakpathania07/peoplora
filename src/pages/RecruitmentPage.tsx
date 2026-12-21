@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Briefcase, Plus, UserPlus, Eye, Pencil } from 'lucide-react';
+import { Briefcase, Plus, UserPlus, Eye, Pencil, Trash2, Archive } from 'lucide-react';
 import type {
   Candidate,
   CandidateStatus,
@@ -11,8 +11,10 @@ import type {
 } from '../types/index.ts';
 import { apiFetch } from '../lib/api.ts';
 import { employmentTypeLabel, formatDate, getErrorMessage } from '../lib/utils.ts';
+import { ActionMenu, type ActionMenuItem } from '../components/ui/action-menu.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card } from '../components/ui/card.tsx';
+import { ConfirmDialog } from '../components/ui/confirm-dialog.tsx';
 import { Dialog } from '../components/ui/dialog.tsx';
 import { Input, Label, Select, Textarea } from '../components/ui/input.tsx';
 import { EmptyState, ErrorBanner, StatusText, TableSkeleton } from '../components/ui/feedback.tsx';
@@ -50,6 +52,19 @@ export function RecruitmentPage() {
   const [candCompany, setCandCompany] = React.useState('');
   const [candResume, setCandResume] = React.useState('');
   const [candNotes, setCandNotes] = React.useState('');
+
+  const [viewingJob, setViewingJob] = React.useState<JobOpening | null>(null);
+  const [editingJob, setEditingJob] = React.useState<JobOpening | null>(null);
+  const [editJobTitle, setEditJobTitle] = React.useState('');
+  const [editJobDeptId, setEditJobDeptId] = React.useState('');
+  const [editJobLocId, setEditJobLocId] = React.useState('');
+  const [editJobType, setEditJobType] = React.useState<EmploymentType>('full_time');
+  const [editJobCount, setEditJobCount] = React.useState('1');
+  const [editJobDesc, setEditJobDesc] = React.useState('');
+  const [editJobStatus, setEditJobStatus] = React.useState<JobStatus>('open');
+  const [confirmDeleteJob, setConfirmDeleteJob] = React.useState<JobOpening | null>(null);
+  const [confirmDeleteCand, setConfirmDeleteCand] = React.useState<Candidate | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
 
   const [viewingCand, setViewingCand] = React.useState<Candidate | null>(null);
   const [editingCand, setEditingCand] = React.useState<Candidate | null>(null);
@@ -129,6 +144,72 @@ export function RecruitmentPage() {
       await load();
     } catch (err) {
       showError(getErrorMessage(err));
+    }
+  };
+
+  const openEditJob = (job: JobOpening) => {
+    setEditingJob(job);
+    setEditJobTitle(job.title);
+    setEditJobDeptId(job.department_id || '');
+    setEditJobLocId(job.location_id || '');
+    setEditJobType(job.employment_type);
+    setEditJobCount(String(job.openings_count));
+    setEditJobDesc(job.description || '');
+    setEditJobStatus(job.status);
+  };
+
+  const handleUpdateJob = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingJob) return;
+    setSaving(true);
+    try {
+      await apiFetch(`/api/recruitment/jobs/${editingJob.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: editJobTitle,
+          department_id: editJobDeptId || null,
+          location_id: editJobLocId || null,
+          employment_type: editJobType,
+          openings_count: Number(editJobCount) || 1,
+          description: editJobDesc,
+          status: editJobStatus,
+        }),
+      });
+      showSuccess('Job opening updated.');
+      setEditingJob(null);
+      await load();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const executeDeleteJob = async (job: JobOpening) => {
+    setDeleting(true);
+    try {
+      await apiFetch(`/api/recruitment/jobs/${job.id}`, { method: 'DELETE' });
+      showSuccess(`Deleted job opening "${job.title}".`);
+      setConfirmDeleteJob(null);
+      await load();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const executeDeleteCandidate = async (cand: Candidate) => {
+    setDeleting(true);
+    try {
+      await apiFetch(`/api/recruitment/candidates/${cand.id}`, { method: 'DELETE' });
+      showSuccess(`Deleted candidate "${cand.full_name}".`);
+      setConfirmDeleteCand(null);
+      await load();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -312,36 +393,71 @@ export function RecruitmentPage() {
                     <th className="py-3 px-4">Type</th>
                     <th className="py-3 px-4 text-right">Openings</th>
                     <th className="py-3 px-4 text-right">Candidates</th>
-                    <th className="py-3 px-5">Status</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#29101F]/8 dark:divide-[#F2C9D8]/10">
-                  {jobs.map((j) => (
-                    <tr key={j.id} className="hover:bg-[#F2C9D8]/15 dark:hover:bg-white/[0.03]">
-                      <td className="py-3 px-5">
-                        <div className="font-medium text-[#100B13] dark:text-white">{j.title}</div>
-                        <div className="text-[11px] text-[#29101F]/55 dark:text-[#F2C9D8]/55">
-                          {j.location_name || 'Any location'} · {formatDate(j.created_at)}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-xs">{j.department_name || '—'}</td>
-                      <td className="py-3 px-4 text-xs">{employmentTypeLabel(j.employment_type)}</td>
-                      <td className="py-3 px-4 text-xs font-mono tabular-nums text-right">{j.openings_count}</td>
-                      <td className="py-3 px-4 text-xs font-mono tabular-nums text-right">{j.candidate_count || 0}</td>
-                      <td className="py-3 px-5">
-                        <Select
-                          value={j.status}
-                          onChange={(e) => void handleJobStatus(j.id, e.target.value as JobStatus)}
-                          className="h-8 text-xs w-28"
-                          aria-label={`Status for ${j.title}`}
-                        >
-                          <option value="open">Open</option>
-                          <option value="paused">Paused</option>
-                          <option value="closed">Closed</option>
-                        </Select>
-                      </td>
-                    </tr>
-                  ))}
+                  {jobs.map((j) => {
+                    const jobMenu: ActionMenuItem[] = [
+                      {
+                        id: 'view',
+                        label: 'View details',
+                        icon: Eye,
+                        onSelect: () => setViewingJob(j),
+                      },
+                      {
+                        id: 'edit',
+                        label: 'Edit opening',
+                        icon: Pencil,
+                        onSelect: () => openEditJob(j),
+                      },
+                      {
+                        id: 'toggle-close',
+                        label: j.status === 'closed' ? 'Reopen role' : 'Close role',
+                        icon: Archive,
+                        variant: j.status === 'closed' ? 'accent' : 'warning',
+                        onSelect: () => void handleJobStatus(j.id, j.status === 'closed' ? 'open' : 'closed'),
+                        dividerBefore: true,
+                      },
+                      {
+                        id: 'delete',
+                        label: 'Delete',
+                        icon: Trash2,
+                        variant: 'danger',
+                        onSelect: () => setConfirmDeleteJob(j),
+                      },
+                    ];
+                    return (
+                      <tr key={j.id} className="hover:bg-[#F2C9D8]/15 dark:hover:bg-white/[0.03]">
+                        <td className="py-3 px-5">
+                          <div className="font-medium text-[#100B13] dark:text-white">{j.title}</div>
+                          <div className="text-[11px] text-[#29101F]/55 dark:text-[#F2C9D8]/55">
+                            {j.location_name || 'Any location'} · {formatDate(j.created_at)}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-xs">{j.department_name || '—'}</td>
+                        <td className="py-3 px-4 text-xs">{employmentTypeLabel(j.employment_type)}</td>
+                        <td className="py-3 px-4 text-xs font-mono tabular-nums text-right">{j.openings_count}</td>
+                        <td className="py-3 px-4 text-xs font-mono tabular-nums text-right">{j.candidate_count || 0}</td>
+                        <td className="py-3 px-4">
+                          <Select
+                            value={j.status}
+                            onChange={(e) => void handleJobStatus(j.id, e.target.value as JobStatus)}
+                            className="h-8 text-xs w-28"
+                            aria-label={`Status for ${j.title}`}
+                          >
+                            <option value="open">Open</option>
+                            <option value="paused">Paused</option>
+                            <option value="closed">Closed</option>
+                          </Select>
+                        </td>
+                        <td className="py-3 px-5 text-right">
+                          <ActionMenu items={jobMenu} label={`Actions for ${j.title}`} />
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -391,24 +507,31 @@ export function RecruitmentPage() {
                       </Select>
                     </td>
                     <td className="py-3 px-5 text-right">
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openEditCandidate(c)}
-                          aria-label={`Edit ${c.full_name}`}
-                          className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:bg-[#29101F]/8 dark:hover:bg-white/10 cursor-pointer"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setViewingCand(c)}
-                          aria-label={`View ${c.full_name}`}
-                          className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:bg-[#29101F]/8 dark:hover:bg-white/10 cursor-pointer"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                      </div>
+                      <ActionMenu
+                        label={`Actions for ${c.full_name}`}
+                        items={[
+                          {
+                            id: 'view',
+                            label: 'View details',
+                            icon: Eye,
+                            onSelect: () => setViewingCand(c),
+                          },
+                          {
+                            id: 'edit',
+                            label: 'Edit candidate',
+                            icon: Pencil,
+                            onSelect: () => openEditCandidate(c),
+                          },
+                          {
+                            id: 'delete',
+                            label: 'Delete',
+                            icon: Trash2,
+                            variant: 'danger',
+                            dividerBefore: true,
+                            onSelect: () => setConfirmDeleteCand(c),
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -610,6 +733,123 @@ export function RecruitmentPage() {
           </div>
         </form>
       </Dialog>
+      {/* Job Details Modal */}
+      <Dialog
+        open={Boolean(viewingJob)}
+        onClose={() => setViewingJob(null)}
+        title={viewingJob?.title || 'Job opening details'}
+        description={viewingJob ? `${viewingJob.department_name || 'Any department'} · ${viewingJob.location_name || 'Any location'}` : undefined}
+      >
+        {viewingJob && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              <div><span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Employment type</span><span className="font-medium">{employmentTypeLabel(viewingJob.employment_type)}</span></div>
+              <div><span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Status</span><StatusText status={viewingJob.status} /></div>
+              <div><span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Openings</span><span className="font-mono font-medium">{viewingJob.openings_count}</span></div>
+              <div><span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Linked candidates</span><span className="font-mono font-medium">{viewingJob.candidate_count || 0}</span></div>
+            </div>
+            {viewingJob.description && (
+              <div className="pt-2 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12">
+                <span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block mb-1">Description</span>
+                <p className="leading-relaxed whitespace-pre-line">{viewingJob.description}</p>
+              </div>
+            )}
+          </div>
+        )}
+      </Dialog>
+
+      {/* Edit Job Modal */}
+      <Dialog open={Boolean(editingJob)} onClose={() => setEditingJob(null)} title="Edit job opening">
+        <form onSubmit={handleUpdateJob} className="space-y-4">
+          <div>
+            <Label htmlFor="edit-job-title">Job title</Label>
+            <Input id="edit-job-title" required value={editJobTitle} onChange={(e) => setEditJobTitle(e.target.value)} />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label htmlFor="edit-job-dept">Department</Label>
+              <Select id="edit-job-dept" value={editJobDeptId} onChange={(e) => setEditJobDeptId(e.target.value)}>
+                <option value="">Any</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="edit-job-loc">Location</Label>
+              <Select id="edit-job-loc" value={editJobLocId} onChange={(e) => setEditJobLocId(e.target.value)}>
+                <option value="">Any</option>
+                {locations.map((l) => (
+                  <option key={l.id} value={l.id}>{l.name}</option>
+                ))}
+              </Select>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <Label htmlFor="edit-job-type">Type</Label>
+              <Select id="edit-job-type" value={editJobType} onChange={(e) => setEditJobType(e.target.value as EmploymentType)}>
+                <option value="full_time">Full-time</option>
+                <option value="part_time">Part-time</option>
+                <option value="contract">Contract</option>
+                <option value="intern">Intern</option>
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="edit-job-count">Openings</Label>
+              <Input id="edit-job-count" type="number" min={1} max={500} required value={editJobCount} onChange={(e) => setEditJobCount(e.target.value)} />
+            </div>
+            <div>
+              <Label htmlFor="edit-job-status">Status</Label>
+              <Select id="edit-job-status" value={editJobStatus} onChange={(e) => setEditJobStatus(e.target.value as JobStatus)}>
+                <option value="open">Open</option>
+                <option value="paused">Paused</option>
+                <option value="closed">Closed</option>
+              </Select>
+            </div>
+          </div>
+          <div>
+            <Label htmlFor="edit-job-desc">Description</Label>
+            <Textarea id="edit-job-desc" value={editJobDesc} onChange={(e) => setEditJobDesc(e.target.value)} />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setEditingJob(null)}>Cancel</Button>
+            <Button type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save changes'}</Button>
+          </div>
+        </form>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteJob)}
+        onClose={() => setConfirmDeleteJob(null)}
+        onConfirm={() => confirmDeleteJob && void executeDeleteJob(confirmDeleteJob)}
+        title="Delete job opening?"
+        description={
+          (confirmDeleteJob?.candidate_count || 0) > 0
+            ? 'This role has linked candidate records and cannot be deleted until candidates are reassigned or removed. Close the role instead to preserve hiring history.'
+            : 'This permanently deletes the job opening from your workspace.'
+        }
+        recordName={confirmDeleteJob?.title}
+        consequences={
+          (confirmDeleteJob?.candidate_count || 0) > 0
+            ? [`${confirmDeleteJob?.candidate_count} candidate record(s) are linked to this job opening.`]
+            : ['This action is recorded in the workspace audit log.']
+        }
+        confirmLabel={(confirmDeleteJob?.candidate_count || 0) > 0 ? 'Cannot delete' : 'Delete opening'}
+        busy={deleting || (confirmDeleteJob?.candidate_count || 0) > 0}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteCand)}
+        onClose={() => setConfirmDeleteCand(null)}
+        onConfirm={() => confirmDeleteCand && void executeDeleteCandidate(confirmDeleteCand)}
+        title="Delete candidate?"
+        description="This permanently removes the candidate profile from your recruitment pipeline."
+        recordName={confirmDeleteCand ? `${confirmDeleteCand.full_name} (${confirmDeleteCand.email})` : undefined}
+        consequences={['This action cannot be undone and is recorded in the workspace audit log.']}
+        confirmLabel="Delete candidate"
+        busy={deleting}
+      />
     </div>
   );
 }

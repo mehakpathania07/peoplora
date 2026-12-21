@@ -10,6 +10,7 @@ import { AuthCallbackPage } from './pages/AuthCallbackPage.tsx';
 import { AcceptInvitePage } from './pages/AcceptInvitePage.tsx';
 import { AboutPage } from './pages/AboutPage.tsx';
 import { INITIAL_CALLBACK_URL, parseAuthCallbackParams } from './lib/authRedirect.ts';
+import { extractInvitationTokenFromUrl } from './lib/inviteShare.ts';
 import { TermsPage } from './pages/TermsPage.tsx';
 import { PrivacyPage } from './pages/PrivacyPage.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
@@ -48,7 +49,8 @@ const APP_ROUTES: AppRoute['key'][] = [
 ];
 
 function readInitialSnapshot(): HistorySnapshot {
-  const path = typeof window !== 'undefined' ? window.location.pathname : '/';
+  const rawPath = typeof window !== 'undefined' ? window.location.pathname : '/';
+  const path = rawPath.replace(/\/+$/, '') || '/';
   const callbackParams = parseAuthCallbackParams(INITIAL_CALLBACK_URL);
   if (callbackParams.isCallbackPath || callbackParams.hasAuthParams) {
     return { route: 'dashboard', publicRoute: 'auth-callback', overlay: null };
@@ -99,12 +101,24 @@ function PeoploraApp() {
 
   const isAuthedWorkspace = Boolean(user && workspaceExists && !isPasswordRecovery);
 
+  const initialInviteToken = React.useMemo(
+    () =>
+      extractInvitationTokenFromUrl(INITIAL_CALLBACK_URL) ||
+      (typeof window !== 'undefined' ? extractInvitationTokenFromUrl(window.location.href) : ''),
+    []
+  );
+
   const pushHistory = React.useCallback(
     (next: HistorySnapshot, authed = isAuthedWorkspace) => {
       if (typeof window === 'undefined') return;
       const targetPath = pathForState(authed, next.route, next.publicRoute, next.overlay);
-      if (window.location.pathname !== targetPath) {
-        window.history.pushState(next, '', targetPath);
+      const nextUrl =
+        next.publicRoute === 'accept-invite' && !next.overlay && window.location.search
+          ? `${targetPath}${window.location.search}`
+          : targetPath;
+      const currentUrl = `${window.location.pathname}${window.location.search}`;
+      if (currentUrl !== nextUrl) {
+        window.history.pushState(next, '', nextUrl);
       }
     },
     [isAuthedWorkspace]
@@ -129,19 +143,22 @@ function PeoploraApp() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Ensure role-based redirects on login and restrict unauthorized routes
+  // Ensure role-based redirects on login and restrict unauthorized routes.
+  // Never overwrite /accept-invite?token=... or /auth/callback when an existing session finishes loading.
   React.useEffect(() => {
     if (isAuthedWorkspace && !prevAuthedRef.current) {
-      const target: AppRoute['key'] =
-        (role === 'company_owner' || role === 'hr_admin') && company && !company.setup_completed
-          ? 'setup'
-          : 'dashboard';
-      setRoute(target);
-      setInfoOverlay(null);
-      pushHistory({ route: target, publicRoute: 'login', overlay: null }, true);
+      if (publicRoute !== 'accept-invite' && publicRoute !== 'auth-callback') {
+        const target: AppRoute['key'] =
+          (role === 'company_owner' || role === 'hr_admin') && company && !company.setup_completed
+            ? 'setup'
+            : 'dashboard';
+        setRoute(target);
+        setInfoOverlay(null);
+        pushHistory({ route: target, publicRoute: 'login', overlay: null }, true);
+      }
     }
     prevAuthedRef.current = isAuthedWorkspace;
-  }, [isAuthedWorkspace, role, company, pushHistory]);
+  }, [isAuthedWorkspace, role, company, publicRoute, pushHistory]);
 
   React.useEffect(() => {
     if (role === 'employee' && (route === 'recruitment' || route === 'setup' || route === 'reports')) {
@@ -292,10 +309,21 @@ function PeoploraApp() {
     viewKey = 'accept-invite';
     content = (
       <AcceptInvitePage
+        initialToken={initialInviteToken}
         onGoToSignIn={() => {
           clearPasswordRecovery();
-          setPublicRoute('login');
-          pushHistory({ route, publicRoute: 'login', overlay: null }, false);
+          if (isAuthedWorkspace) {
+            const target: AppRoute['key'] =
+              (role === 'company_owner' || role === 'hr_admin') && company && !company.setup_completed
+                ? 'setup'
+                : 'dashboard';
+            setRoute(target);
+            setPublicRoute('login');
+            pushHistory({ route: target, publicRoute: 'login', overlay: null }, true);
+          } else {
+            setPublicRoute('login');
+            pushHistory({ route, publicRoute: 'login', overlay: null }, false);
+          }
         }}
       />
     );

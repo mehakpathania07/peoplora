@@ -1,12 +1,14 @@
 import * as React from 'react';
-import { ReceiptIndianRupee, Plus, Download, Pencil } from 'lucide-react';
+import { ReceiptIndianRupee, Plus, Download, Pencil, Eye, Trash2 } from 'lucide-react';
 import type { Employee, SalaryPaymentStatus, SalaryRecord } from '../types/index.ts';
 import { useAuth } from '../hooks/useAuth.tsx';
 import { apiFetch } from '../lib/api.ts';
-import { formatINR, formatMonthYear, getErrorMessage } from '../lib/utils.ts';
+import { formatDate, formatINR, formatMonthYear, getErrorMessage } from '../lib/utils.ts';
 import { generateSalarySlipPdf } from '../lib/payslipPdf.ts';
+import { ActionMenu, type ActionMenuItem } from '../components/ui/action-menu.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card } from '../components/ui/card.tsx';
+import { ConfirmDialog } from '../components/ui/confirm-dialog.tsx';
 import { Dialog } from '../components/ui/dialog.tsx';
 import { Input, Label, Select, Textarea } from '../components/ui/input.tsx';
 import { EmptyState, ErrorBanner, StatusText, TableSkeleton } from '../components/ui/feedback.tsx';
@@ -21,6 +23,7 @@ export function SalariesPage() {
   const { company, role } = useAuth();
   const { showSuccess, showError } = useToast();
   const isHrOrOwner = role === 'company_owner' || role === 'hr_admin';
+  const isOwner = role === 'company_owner';
 
   const now = new Date();
   const [monthFilter, setMonthFilter] = React.useState('all');
@@ -44,6 +47,9 @@ export function SalariesPage() {
   const [remarks, setRemarks] = React.useState('');
   const [saving, setSaving] = React.useState(false);
   const [formError, setFormError] = React.useState('');
+  const [viewingRec, setViewingRec] = React.useState<SalaryRecord | null>(null);
+  const [confirmDeleteRec, setConfirmDeleteRec] = React.useState<SalaryRecord | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
 
   const load = React.useCallback(async () => {
     setError('');
@@ -158,6 +164,20 @@ export function SalariesPage() {
     }
   };
 
+  const executeDeleteSalary = async (rec: SalaryRecord) => {
+    setDeleting(true);
+    try {
+      await apiFetch(`/api/salaries/${rec.id}`, { method: 'DELETE' });
+      showSuccess(`Deleted ${rec.payment_status} salary record for ${formatMonthYear(rec.pay_month, rec.pay_year)}.`);
+      setConfirmDeleteRec(null);
+      await load();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -264,22 +284,42 @@ export function SalariesPage() {
                       <StatusText status={rec.payment_status} />
                     </td>
                     <td className="py-3 px-5 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        {isHrOrOwner && (
-                          <button
-                            type="button"
-                            onClick={() => openEdit(rec)}
-                            aria-label="Edit salary record"
-                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:bg-[#29101F]/8 dark:hover:bg-white/10 cursor-pointer"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                        <Button size="sm" variant="outline" onClick={() => handleDownloadPdf(rec)}>
-                          <Download className="h-3.5 w-3.5" />
-                          PDF
-                        </Button>
-                      </div>
+                      {(() => {
+                        const items: ActionMenuItem[] = [
+                          {
+                            id: 'view',
+                            label: 'View details',
+                            icon: Eye,
+                            onSelect: () => setViewingRec(rec),
+                          },
+                          {
+                            id: 'pdf',
+                            label: 'Download PDF slip',
+                            icon: Download,
+                            variant: 'accent',
+                            onSelect: () => handleDownloadPdf(rec),
+                          },
+                        ];
+                        if (isHrOrOwner) {
+                          items.push({
+                            id: 'edit',
+                            label: 'Edit salary record',
+                            icon: Pencil,
+                            dividerBefore: true,
+                            onSelect: () => openEdit(rec),
+                          });
+                        }
+                        if (isOwner && rec.payment_status !== 'paid') {
+                          items.push({
+                            id: 'delete',
+                            label: 'Delete record',
+                            icon: Trash2,
+                            variant: 'danger',
+                            onSelect: () => setConfirmDeleteRec(rec),
+                          });
+                        }
+                        return <ActionMenu items={items} label="Salary record actions" />;
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -380,6 +420,74 @@ export function SalariesPage() {
           </div>
         </form>
       </Dialog>
+      {/* View Salary Breakdown Dialog */}
+      <Dialog
+        open={Boolean(viewingRec)}
+        onClose={() => setViewingRec(null)}
+        size="sm"
+        title="Salary breakdown"
+        description={
+          viewingRec
+            ? `${viewingRec.employee_name || 'Salary slip'} · ${formatMonthYear(viewingRec.pay_month, viewingRec.pay_year)}`
+            : undefined
+        }
+      >
+        {viewingRec && (
+          <div className="space-y-4 text-xs">
+            <div className="flex items-center justify-between pb-2 border-b border-[#29101F]/10 dark:border-[#F2C9D8]/12">
+              <StatusText status={viewingRec.payment_status} />
+              {viewingRec.payment_date && (
+                <span className="font-mono text-[#29101F]/60 dark:text-[#F2C9D8]/60">
+                  Paid: {formatDate(viewingRec.payment_date)}
+                </span>
+              )}
+            </div>
+            <div className="space-y-2">
+              <div className="flex justify-between"><span className="text-[#29101F]/65 dark:text-[#F2C9D8]/65">Basic salary</span><span className="font-mono">{formatINR(viewingRec.basic_salary)}</span></div>
+              <div className="flex justify-between"><span className="text-[#29101F]/65 dark:text-[#F2C9D8]/65">HRA</span><span className="font-mono">{formatINR(viewingRec.hra)}</span></div>
+              <div className="flex justify-between"><span className="text-[#29101F]/65 dark:text-[#F2C9D8]/65">Other allowances</span><span className="font-mono">{formatINR(viewingRec.other_allowances)}</span></div>
+              <div className="flex justify-between pt-2 border-t border-[#29101F]/8 dark:border-[#F2C9D8]/10"><span className="font-medium">Gross salary</span><span className="font-mono font-semibold">{formatINR(viewingRec.gross_salary)}</span></div>
+              <div className="flex justify-between text-rose-700 dark:text-rose-400"><span>Deductions</span><span className="font-mono">- {formatINR(viewingRec.deductions)}</span></div>
+              <div className="flex justify-between pt-2 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12 text-sm"><span className="font-semibold">Net payable</span><span className="font-mono font-bold brand-accent-text">{formatINR(viewingRec.net_salary)}</span></div>
+            </div>
+            {viewingRec.remarks && (
+              <div className="pt-2 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12">
+                <span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block mb-1">Remarks</span>
+                <p className="leading-relaxed whitespace-pre-line">{viewingRec.remarks}</p>
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button size="sm" variant="outline" onClick={() => handleDownloadPdf(viewingRec)}>
+                <Download className="h-3.5 w-3.5" />
+                Download PDF
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteRec)}
+        onClose={() => setConfirmDeleteRec(null)}
+        onConfirm={() => confirmDeleteRec && void executeDeleteSalary(confirmDeleteRec)}
+        title="Delete salary record?"
+        description="Only draft or verified salary records can be removed by the Company Owner. Finalized paid records are permanently protected."
+        recordName={
+          confirmDeleteRec
+            ? `${confirmDeleteRec.employee_name || 'Employee'} · ${formatMonthYear(confirmDeleteRec.pay_month, confirmDeleteRec.pay_year)} (${formatINR(confirmDeleteRec.net_salary)})`
+            : undefined
+        }
+        consequences={[
+          'This removes the salary entry and cannot be undone.',
+          'The deletion will be recorded in your workspace audit log.',
+        ]}
+        requireTypedText="DELETE"
+        requireTypedLabel={
+          <>Type <span className="font-mono font-semibold text-slate-900">DELETE</span> to permanently remove this salary record</>
+        }
+        confirmLabel="Delete record"
+        busy={deleting}
+      />
     </div>
   );
 }

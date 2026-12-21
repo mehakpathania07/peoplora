@@ -1,11 +1,13 @@
 import * as React from 'react';
-import { CalendarDays, Plus, Check, X } from 'lucide-react';
+import { CalendarDays, Plus, Check, X, Eye, Pencil, Ban } from 'lucide-react';
 import type { LeaveBalance, LeaveRequest, LeaveType } from '../types/index.ts';
 import { useAuth } from '../hooks/useAuth.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { formatDate, getErrorMessage, todayIsoDate } from '../lib/utils.ts';
+import { ActionMenu, type ActionMenuItem } from '../components/ui/action-menu.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card } from '../components/ui/card.tsx';
+import { ConfirmDialog } from '../components/ui/confirm-dialog.tsx';
 import { Dialog } from '../components/ui/dialog.tsx';
 import { Input, Label, Select, Textarea } from '../components/ui/input.tsx';
 import { EmptyState, ErrorBanner, StatusText, TableSkeleton } from '../components/ui/feedback.tsx';
@@ -30,6 +32,11 @@ export function LeavesPage() {
   const [reason, setReason] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
   const [formError, setFormError] = React.useState('');
+
+  const [viewingReq, setViewingReq] = React.useState<LeaveRequest | null>(null);
+  const [editingReq, setEditingReq] = React.useState<LeaveRequest | null>(null);
+  const [cancelTarget, setCancelTarget] = React.useState<LeaveRequest | null>(null);
+  const [cancelBusy, setCancelBusy] = React.useState(false);
 
   const load = React.useCallback(async () => {
     setError('');
@@ -105,13 +112,67 @@ export function LeavesPage() {
     }
   };
 
-  const handleCancel = async (id: string) => {
+  const openApply = () => {
+    setEditingReq(null);
+    setFormError('');
+    setStartDate(todayIsoDate());
+    setEndDate(todayIsoDate());
+    setReason('');
+    setApplyOpen(true);
+  };
+
+  const openEdit = (req: LeaveRequest) => {
+    setEditingReq(req);
+    setFormError('');
+    setLeaveTypeId(req.leave_type_id);
+    setStartDate(req.start_date);
+    setEndDate(req.end_date);
+    setReason(req.reason);
+    setApplyOpen(true);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingReq) return;
+    setFormError('');
+    if (estimatedDays <= 0) {
+      setFormError('End date must be on or after the start date.');
+      return;
+    }
+    setSubmitting(true);
     try {
-      await apiFetch(`/api/leaves/${id}/cancel`, { method: 'PATCH' });
+      await apiFetch(`/api/leaves/${editingReq.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          leave_type_id: leaveTypeId,
+          start_date: startDate,
+          end_date: endDate,
+          reason,
+        }),
+      });
+      showSuccess('Leave request updated.');
+      setApplyOpen(false);
+      setEditingReq(null);
+      setReason('');
+      await load();
+    } catch (err) {
+      setFormError(getErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancel = async (req: LeaveRequest) => {
+    setCancelBusy(true);
+    try {
+      await apiFetch(`/api/leaves/${req.id}/cancel`, { method: 'PATCH', body: JSON.stringify({}) });
       showSuccess('Leave request cancelled.');
+      setCancelTarget(null);
       await load();
     } catch (err) {
       showError(getErrorMessage(err));
+    } finally {
+      setCancelBusy(false);
     }
   };
 
@@ -131,7 +192,7 @@ export function LeavesPage() {
           </p>
         </div>
 
-        <Button onClick={() => { setFormError(''); setApplyOpen(true); }} disabled={leaveTypes.length === 0}>
+        <Button onClick={openApply} disabled={leaveTypes.length === 0}>
           <Plus className="h-4 w-4" />
           Apply for leave
         </Button>
@@ -250,39 +311,54 @@ export function LeavesPage() {
                       <StatusText status={req.status} />
                     </td>
                     <td className="py-3 px-5 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        {isHrOrOwner && req.status === 'pending' && req.employee_id !== employee?.id && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => void handleReview(req.id, 'approved')}
-                              className="h-7 px-2.5 text-[11px] text-emerald-700 dark:text-emerald-400"
-                            >
-                              <Check className="h-3 w-3" />
-                              Approve
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => void handleReview(req.id, 'rejected')}
-                              className="h-7 px-2.5 text-[11px] text-rose-700 dark:text-rose-400"
-                            >
-                              <X className="h-3 w-3" />
-                              Reject
-                            </Button>
-                          </>
-                        )}
-                        {req.status === 'pending' && req.employee_id === employee?.id && (
-                          <button
-                            type="button"
-                            onClick={() => void handleCancel(req.id)}
-                            className="text-xs font-medium text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                        )}
-                      </div>
+                      {(() => {
+                        const items: ActionMenuItem[] = [
+                          {
+                            id: 'view',
+                            label: 'View details',
+                            icon: Eye,
+                            onSelect: () => setViewingReq(req),
+                          },
+                        ];
+                        if (req.status === 'pending' && req.employee_id === employee?.id) {
+                          items.push({
+                            id: 'edit',
+                            label: 'Edit request',
+                            icon: Pencil,
+                            onSelect: () => openEdit(req),
+                          });
+                        }
+                        if (isHrOrOwner && req.status === 'pending' && req.employee_id !== employee?.id) {
+                          items.push(
+                            {
+                              id: 'approve',
+                              label: 'Approve',
+                              icon: Check,
+                              variant: 'accent',
+                              dividerBefore: true,
+                              onSelect: () => void handleReview(req.id, 'approved'),
+                            },
+                            {
+                              id: 'reject',
+                              label: 'Reject',
+                              icon: X,
+                              variant: 'danger',
+                              onSelect: () => void handleReview(req.id, 'rejected'),
+                            }
+                          );
+                        }
+                        if (req.status === 'pending' && (req.employee_id === employee?.id || isHrOrOwner)) {
+                          items.push({
+                            id: 'cancel',
+                            label: 'Cancel request',
+                            icon: Ban,
+                            variant: 'warning',
+                            dividerBefore: req.employee_id === employee?.id,
+                            onSelect: () => setCancelTarget(req),
+                          });
+                        }
+                        return <ActionMenu items={items} label="Leave request actions" />;
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -294,11 +370,18 @@ export function LeavesPage() {
 
       <Dialog
         open={applyOpen}
-        onClose={() => setApplyOpen(false)}
-        title="Apply for leave"
-        description="Your request will be sent to HR/Admin for single-step approval."
+        onClose={() => {
+          setApplyOpen(false);
+          setEditingReq(null);
+        }}
+        title={editingReq ? 'Edit pending leave request' : 'Apply for leave'}
+        description={
+          editingReq
+            ? 'Pending requests can be updated before HR reviews them.'
+            : 'Your request will be sent to HR/Admin for single-step approval.'
+        }
       >
-        <form onSubmit={handleApply} className="space-y-4">
+        <form onSubmit={editingReq ? handleSaveEdit : handleApply} className="space-y-4">
           {formError && <ErrorBanner message={formError} />}
           <div>
             <Label htmlFor="lv-type">Leave type</Label>
@@ -335,15 +418,79 @@ export function LeavesPage() {
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setApplyOpen(false)}>
+            <Button type="button" variant="outline" onClick={() => { setApplyOpen(false); setEditingReq(null); }}>
               Cancel
             </Button>
             <Button type="submit" disabled={submitting}>
-              {submitting ? 'Submitting...' : 'Submit request'}
+              {submitting ? 'Saving...' : editingReq ? 'Save changes' : 'Submit request'}
             </Button>
           </div>
         </form>
       </Dialog>
+
+      {/* View Leave Details Dialog */}
+      <Dialog
+        open={Boolean(viewingReq)}
+        onClose={() => setViewingReq(null)}
+        size="sm"
+        title="Leave request details"
+        description={viewingReq ? `${viewingReq.leave_type_name} · ${viewingReq.total_days} ${Number(viewingReq.total_days) === 1 ? 'day' : 'days'}` : undefined}
+      >
+        {viewingReq && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              {viewingReq.employee_name && (
+                <div className="col-span-2">
+                  <span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Employee</span>
+                  <span className="font-medium">{viewingReq.employee_name} ({viewingReq.employee_code})</span>
+                </div>
+              )}
+              <div>
+                <span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Dates</span>
+                <span className="font-mono font-medium">{formatDate(viewingReq.start_date)} – {formatDate(viewingReq.end_date)}</span>
+              </div>
+              <div>
+                <span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Status</span>
+                <StatusText status={viewingReq.status} />
+              </div>
+              {viewingReq.reviewer_name && (
+                <div>
+                  <span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Reviewed by</span>
+                  <span className="font-medium">{viewingReq.reviewer_name}</span>
+                </div>
+              )}
+            </div>
+            <div className="pt-2 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12">
+              <span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block mb-1">Reason</span>
+              <p className="leading-relaxed whitespace-pre-line">{viewingReq.reason}</p>
+            </div>
+            {viewingReq.review_note && (
+              <div className="pt-2 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12">
+                <span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block mb-1">Review note</span>
+                <p className="leading-relaxed whitespace-pre-line">{viewingReq.review_note}</p>
+              </div>
+            )}
+          </div>
+        )}
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        onClose={() => setCancelTarget(null)}
+        onConfirm={() => cancelTarget && void handleCancel(cancelTarget)}
+        title="Cancel pending leave request?"
+        description="The request will be marked as cancelled and preserved in leave history for audit purposes."
+        recordName={cancelTarget ? `${cancelTarget.leave_type_name} (${formatDate(cancelTarget.start_date)} – ${formatDate(cancelTarget.end_date)})` : undefined}
+        consequences={[
+          'Historical leave logs are preserved (not hard-deleted).',
+          ...(cancelTarget && cancelTarget.employee_id !== employee?.id
+            ? ['The employee will receive a notification about this cancellation.']
+            : []),
+        ]}
+        confirmLabel="Cancel request"
+        destructive={false}
+        busy={cancelBusy}
+      />
     </div>
   );
 }

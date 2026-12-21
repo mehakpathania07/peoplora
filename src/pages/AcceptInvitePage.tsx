@@ -18,12 +18,14 @@ import { ErrorBanner } from '../components/ui/feedback.tsx';
 import { IOS_EASE } from '../lib/motion.ts';
 import { formatDate, getErrorMessage, roleLabel } from '../lib/utils.ts';
 import { getSupabaseClient } from '../lib/supabase.ts';
-import { buildAuthRedirectUrl } from '../lib/authRedirect.ts';
+import { buildAuthRedirectUrl, INITIAL_CALLBACK_URL } from '../lib/authRedirect.ts';
+import { extractInvitationTokenFromUrl } from '../lib/inviteShare.ts';
 import { useAuth } from '../hooks/useAuth.tsx';
 import type { InvitationStatus } from '../types/index.ts';
 
 interface AcceptInvitePageProps {
   onGoToSignIn: () => void;
+  initialToken?: string;
 }
 
 interface InvitePreview {
@@ -33,12 +35,15 @@ interface InvitePreview {
   expires_at: string;
 }
 
-export function AcceptInvitePage({ onGoToSignIn }: AcceptInvitePageProps) {
-  const { refreshProfile, resendVerificationEmail } = useAuth();
+export function AcceptInvitePage({ onGoToSignIn, initialToken }: AcceptInvitePageProps) {
+  const { user, refreshProfile, resendVerificationEmail, signOut } = useAuth();
   const token = React.useMemo(() => {
+    if (initialToken && initialToken.trim()) return initialToken.trim();
+    const fromInitialHref = extractInvitationTokenFromUrl(INITIAL_CALLBACK_URL);
+    if (fromInitialHref) return fromInitialHref;
     if (typeof window === 'undefined') return '';
-    return new URLSearchParams(window.location.search).get('token')?.trim() || '';
-  }, []);
+    return extractInvitationTokenFromUrl(window.location.href);
+  }, [initialToken]);
 
   const [checking, setChecking] = React.useState(true);
   const [preview, setPreview] = React.useState<InvitePreview | null>(null);
@@ -450,6 +455,22 @@ export function AcceptInvitePage({ onGoToSignIn }: AcceptInvitePageProps) {
                   </span>
                 </div>
               </div>
+
+              {user?.email && (
+                <div className="rounded-xl border border-amber-500/25 bg-amber-500/8 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800 dark:text-amber-200 flex items-start justify-between gap-3">
+                  <span>
+                    Currently signed in as <strong>{user.email}</strong>. Sign out first if you are
+                    accepting this invitation for a different person.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void signOut()}
+                    className="shrink-0 font-semibold underline hover:opacity-80 cursor-pointer"
+                  >
+                    Sign out
+                  </button>
+                </div>
+              )}
 
               {submitError && <ErrorBanner message={submitError} />}
 

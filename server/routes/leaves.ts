@@ -9,6 +9,11 @@ import {
   requireWorkspaceMember,
 } from '../middleware/auth.ts';
 
+import {
+  assertCanCancelLeaveRequest,
+  assertCanEditLeaveRequest,
+} from '../lib/recordGuards.ts';
+
 const router = Router();
 
 router.get(
@@ -25,8 +30,27 @@ router.get(
     if (!isHrOrOwner && requestedEmployeeId && requestedEmployeeId !== employee!.id) {
       throw new ApiError(403, 'You can only view your own leave records.', 'FORBIDDEN');
     }
+    const targetBalanceEmployeeId =
+      isHrOrOwner && requestedEmployeeId ? requestedEmployeeId : employee!.id;
     const rawYear = Number(req.query.year);
     const year = Number.isInteger(rawYear) && rawYear >= 2000 && rawYear <= 2100 ? rawYear : new Date().getFullYear();
+
+    let requestsQuery = supabase
+      .from('leave_requests')
+      .select(`
+        *,
+        employee:employees!leave_requests_employee_id_fkey(full_name, employee_code),
+        reviewer:employees!leave_requests_reviewed_by_fkey(full_name),
+        leave_type:leave_types(name, code)
+      `)
+      .eq('company_id', companyId)
+      .order('created_at', { ascending: false });
+
+    if (!isHrOrOwner) {
+      requestsQuery = requestsQuery.eq('employee_id', employee!.id);
+    } else if (requestedEmployeeId) {
+      requestsQuery = requestsQuery.eq('employee_id', requestedEmployeeId);
+    }
 
     const [typesRes, balancesRes, requestsRes] = await Promise.all([
       supabase.from('leave_types').select('*').eq('company_id', companyId).order('name'),
@@ -34,30 +58,9 @@ router.get(
         .from('leave_balances')
         .select('*, leave_type:leave_types(name, code)')
         .eq('company_id', companyId)
-        .eq('employee_id', employee!.id)
+        .eq('employee_id', targetBalanceEmployeeId)
         .eq('year', year),
-      isHrOrOwner
-        ? supabase
-            .from('leave_requests')
-            .select(`
-              *,
-              employee:employees!leave_requests_employee_id_fkey(full_name, employee_code),
-              reviewer:employees!leave_requests_reviewed_by_fkey(full_name),
-              leave_type:leave_types(name, code)
-            `)
-            .eq('company_id', companyId)
-            .order('created_at', { ascending: false })
-        : supabase
-            .from('leave_requests')
-            .select(`
-              *,
-              employee:employees!leave_requests_employee_id_fkey(full_name, employee_code),
-              reviewer:employees!leave_requests_reviewed_by_fkey(full_name),
-              leave_type:leave_types(name, code)
-            `)
-            .eq('company_id', companyId)
-            .eq('employee_id', employee!.id)
-            .order('created_at', { ascending: false }),
+      requestsQuery,
     ]);
 
     const leaveTypes = typesRes.data || [];
@@ -290,35 +293,190 @@ router.patch(
 );
 
 router.patch(
+  '/leaves/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
+
+    const body = z
+      .object({
+        leave_type_id: z.string().trim().min(1).optional(),
+        start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        reason: z.string().trim().min(3).max(500).optional(),
+      })
+      .parse(req.body);
+
+    const { data: existing } = await supabase
+      .from('leave_requests')
+      .select('*')
+      .eq('company_id', company!.id)
+      .eq('id', req.params.id)
+      .maybeSingle();
+
+    if (!existing) throw new ApiError(404, 'Leave request not found.', 'NOT_FOUND');
+
+    const guard = assertCanEditLeaveRequest({
+      actorRole: employee!.role,
+      actorEmployeeId: employee!.id,
+      leaveEmployeeId: existing.employee_id,
+      status: existing.status,
+    });
+    if (!guard.allowed) {
+      throw new ApiError(guard.status, guard.error || 'Cannot edit leave request.', guard.code || 'FORBIDDEN');
+    }
+
+    const nextTypeId = body.leave_type_id ?? existing.leave_type_id;
+    const nextStart = body.start_date ?? existing.start_date;
+    const nextEnd = body.end_date ?? existing.end_date;
+    const nextReason = body.reason ?? existing.reason;
+
+    const totalDays = calculateInclusiveDays(nextStart, nextEnd);
+    if (totalDays <= 0) {
+      throw new ApiError(400, 'End date must be on or after the start date.', 'INVALID_DATES');
+    }
+
+    if (nextTypeId !== existing.leave_type_id) {
+      const { data: leaveType } = await supabase
+        .from('leave_types')
+        .select('id')
+        .eq('company_id', company!.id)
+        .eq('id', nextTypeId)
+        .maybeSingle();
+      if (!leaveType) {
+        throw new ApiError(404, 'Selected leave type was not found.', 'LEAVE_TYPE_NOT_FOUND');
+      }
+    }
+
+    const { data: overlaps } = await supabase
+      .from('leave_requests')
+      .select('id')
+      .eq('company_id', company!.id)
+      .eq('employee_id', employee!.id)
+      .neq('id', existing.id)
+      .in('status', ['pending', 'approved'])
+      .lte('start_date', nextEnd)
+      .gte('end_date', nextStart);
+
+    if (overlaps && overlaps.length > 0) {
+      throw new ApiError(409, 'You already have a pending or approved leave overlapping these dates.', 'LEAVE_OVERLAP');
+    }
+
+    const { data: updated, error } = await supabase
+      .from('leave_requests')
+      .update({
+        leave_type_id: nextTypeId,
+        start_date: nextStart,
+        end_date: nextEnd,
+        total_days: totalDays,
+        reason: nextReason,
+      })
+      .eq('id', existing.id)
+      .eq('company_id', company!.id)
+      .eq('status', 'pending')
+      .select('*')
+      .maybeSingle();
+
+    if (error) throw mapDatabaseError(error, 'Failed to update leave request.');
+    if (!updated) throw new ApiError(409, 'Leave request is no longer pending.', 'LEAVE_NOT_PENDING');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'leave.updated',
+      entity_type: 'leave_request',
+      entity_id: updated.id,
+      summary: `Updated pending leave request (${nextStart} to ${nextEnd})`,
+    });
+
+    res.json({ request: updated });
+  })
+);
+
+router.patch(
   '/leaves/:id/cancel',
   requireSupabaseUser,
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
     const { supabase, company, employee } = req.auth!;
+    const body = z
+      .object({
+        review_note: z.string().trim().max(300).optional(),
+      })
+      .parse(req.body || {});
+
     const { data: existing } = await supabase
       .from('leave_requests')
-      .select('id, employee_id, status')
+      .select('id, employee_id, status, start_date, end_date')
       .eq('company_id', company!.id)
       .eq('id', req.params.id)
-      .single();
+      .maybeSingle();
 
     if (!existing) throw new ApiError(404, 'Leave request not found.', 'NOT_FOUND');
-    if (existing.employee_id !== employee!.id) {
-      throw new ApiError(403, 'You can only cancel your own leave requests.', 'FORBIDDEN');
-    }
-    if (existing.status !== 'pending') {
-      throw new ApiError(400, 'Only pending leave requests can be cancelled.', 'INVALID_STATUS');
+
+    const guard = assertCanCancelLeaveRequest({
+      actorRole: employee!.role,
+      actorEmployeeId: employee!.id,
+      leaveEmployeeId: existing.employee_id,
+      status: existing.status,
+    });
+    if (!guard.allowed) {
+      throw new ApiError(guard.status, guard.error || 'Cannot cancel leave request.', guard.code || 'FORBIDDEN');
     }
 
+    const cancelledByManager = existing.employee_id !== employee!.id;
     const { data, error } = await supabase
       .from('leave_requests')
-      .update({ status: 'cancelled' })
+      .update({
+        status: 'cancelled',
+        ...(cancelledByManager
+          ? {
+              reviewed_by: employee!.id,
+              reviewed_at: new Date().toISOString(),
+              review_note: body.review_note || 'Cancelled by HR/Admin',
+            }
+          : {}),
+      })
       .eq('id', existing.id)
       .eq('company_id', company!.id)
+      .eq('status', 'pending')
       .select('*')
-      .single();
+      .maybeSingle();
 
     if (error) throw mapDatabaseError(error, 'Failed to cancel leave request.');
+    if (!data) throw new ApiError(409, 'Leave request is no longer pending.', 'LEAVE_NOT_PENDING');
+
+    const sideEffects: PromiseLike<unknown>[] = [
+      supabase.from('audit_logs').insert({
+        id: createId('aud'),
+        company_id: company!.id,
+        actor_employee_id: employee!.id,
+        action: 'leave.cancelled',
+        entity_type: 'leave_request',
+        entity_id: data.id,
+        summary: cancelledByManager
+          ? `Cancelled pending leave request (${existing.start_date} to ${existing.end_date}) on behalf of employee`
+          : `Cancelled own pending leave request (${existing.start_date} to ${existing.end_date})`,
+      }),
+    ];
+
+    if (cancelledByManager) {
+      sideEffects.push(
+        supabase.from('notifications').insert({
+          id: createId('ntf'),
+          company_id: company!.id,
+          employee_id: existing.employee_id,
+          title: 'Leave request cancelled',
+          message: `Your pending leave from ${existing.start_date} to ${existing.end_date} was cancelled by HR.${body.review_note ? ` Note: ${body.review_note}` : ''}`,
+          link_path: 'leaves',
+        })
+      );
+    }
+
+    await Promise.all(sideEffects);
     res.json({ request: data });
   })
 );

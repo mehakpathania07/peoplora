@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, ApiError, mapDatabaseError } from '../lib/errors.ts';
 import { createId } from '../lib/ids.ts';
+import { assertCanDeleteSalaryRecord } from '../lib/recordGuards.ts';
 import {
   assertNoForbiddenTenantOverride,
   requireRole,
@@ -238,16 +239,36 @@ router.delete(
   requireRole('company_owner'),
   asyncHandler(async (req, res) => {
     const { supabase, company, employee: actor } = req.auth!;
+    const { data: existing } = await supabase
+      .from('salary_records')
+      .select('id, pay_month, pay_year, payment_status, employee:employees!salary_records_employee_id_fkey(full_name)')
+      .eq('company_id', company!.id)
+      .eq('id', req.params.id)
+      .maybeSingle();
+
+    if (!existing) throw new ApiError(404, 'Salary record not found.', 'NOT_FOUND');
+
+    const guard = assertCanDeleteSalaryRecord(existing.payment_status, actor!.role);
+    if (!guard.allowed) {
+      throw new ApiError(guard.status, guard.error || 'Cannot delete salary record.', guard.code || 'CONFLICT');
+    }
+
     const { data: deleted, error } = await supabase
       .from('salary_records')
       .delete()
       .eq('company_id', company!.id)
       .eq('id', req.params.id)
+      .neq('payment_status', 'paid')
       .select('id, pay_month, pay_year')
       .maybeSingle();
 
     if (error) throw mapDatabaseError(error, 'Failed to delete salary record.');
-    if (!deleted) throw new ApiError(404, 'Salary record not found.', 'NOT_FOUND');
+    if (!deleted) {
+      throw new ApiError(409, 'Paid salary records cannot be deleted.', 'PAID_RECORD_LOCKED');
+    }
+
+    const empName =
+      (existing as { employee?: { full_name?: string } | null }).employee?.full_name || 'employee';
 
     await supabase.from('audit_logs').insert({
       id: createId('aud'),
@@ -256,7 +277,7 @@ router.delete(
       action: 'salary.deleted',
       entity_type: 'salary_record',
       entity_id: deleted.id,
-      summary: `Deleted salary record (${deleted.pay_month}/${deleted.pay_year})`,
+      summary: `Deleted ${existing.payment_status} salary record for ${empName} (${deleted.pay_month}/${deleted.pay_year})`,
     });
 
     res.json({ ok: true });

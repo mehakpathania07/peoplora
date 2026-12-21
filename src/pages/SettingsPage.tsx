@@ -391,6 +391,46 @@ export function SettingsPage({ onOpenAbout, onOpenTerms, onOpenPrivacy }: Settin
         </Card>
       )}
 
+      {/* Account Management Policy */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-start gap-2.5">
+            <Shield className="h-4 w-4 mt-0.5 text-[var(--brand-accent-text,#7b1d44)] shrink-0" />
+            <div>
+              <CardTitle>Account security &amp; deletion policy</CardTitle>
+              <CardDescription>
+                Role-based protections safeguard your company workspace and historical HR records.
+              </CardDescription>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-2 text-xs text-[#29101F]/72 dark:text-[#F2C9D8]/75 leading-relaxed">
+          {role === 'company_owner' ? (
+            <>
+              <p>
+                As the <strong>Company Owner</strong>, you can manage HR/Admin and Employee accounts inside your workspace. Employee removals use safe archiving so attendance, leave, payroll, and audit logs remain preserved.
+              </p>
+              <p>
+                Deleting or deactivating the last active Company Owner account is blocked automatically. Removing a Company Owner requires transferring ownership through a separate secure verification process.
+              </p>
+            </>
+          ) : role === 'hr_admin' ? (
+            <>
+              <p>
+                As an <strong>HR/Admin</strong>, you can edit, deactivate, and archive Employee accounts according to company permissions. HR/Admin and Company Owner accounts can only be managed by the Company Owner.
+              </p>
+              <p>
+                To deactivate or remove your own company account, contact your Company Owner.
+              </p>
+            </>
+          ) : (
+            <p>
+              Employees cannot delete their own company accounts or other users. If you need your account updated or deactivated, please contact your HR/Admin or Company Owner.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Legal & Session */}
       <Card>
         <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

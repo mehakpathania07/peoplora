@@ -8,6 +8,7 @@ import {
   LogOut,
   Trash2,
   Pencil,
+  Eye,
   ReceiptIndianRupee,
   ArrowRight,
 } from 'lucide-react';
@@ -15,6 +16,7 @@ import type { Announcement, AppRoute, DashboardSummary } from '../types/index.ts
 import { useAuth } from '../hooks/useAuth.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { formatDate, formatDuration, formatINR, formatTime, getErrorMessage } from '../lib/utils.ts';
+import { ActionMenu, type ActionMenuItem } from '../components/ui/action-menu.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { ConfirmDialog } from '../components/ui/confirm-dialog.tsx';
@@ -39,6 +41,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
   const [attBusy, setAttBusy] = React.useState(false);
 
   const [annOpen, setAnnOpen] = React.useState(false);
+  const [viewingAnn, setViewingAnn] = React.useState<Announcement | null>(null);
   const [editingAnn, setEditingAnn] = React.useState<Announcement | null>(null);
   const [confirmDeleteAnn, setConfirmDeleteAnn] = React.useState<Announcement | null>(null);
   const [annDeleting, setAnnDeleting] = React.useState(false);
@@ -435,40 +438,51 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
               />
             ) : (
               <div className="divide-y divide-[#29101F]/8 dark:divide-[#F2C9D8]/10">
-                {data.recent_announcements.map((ann) => (
-                  <div key={ann.id} className="py-4 first:pt-1 last:pb-1 flex items-start justify-between gap-4">
-                    <div className="min-w-0">
-                      <div className="font-medium text-sm text-[#100B13] dark:text-white">{ann.title}</div>
-                      <p className="text-xs text-[#29101F]/70 dark:text-[#F2C9D8]/70 mt-1 leading-relaxed whitespace-pre-line">
-                        {ann.body}
-                      </p>
-                      <div className="text-[11px] text-[#29101F]/50 dark:text-[#F2C9D8]/50 mt-2">
-                        {ann.category.charAt(0).toUpperCase() + ann.category.slice(1)} · {formatDate(ann.created_at)}
-                        {ann.author_name ? ` · ${ann.author_name}` : ''}
+                {data.recent_announcements.map((ann) => {
+                  const items: ActionMenuItem[] = [
+                    {
+                      id: 'view',
+                      label: 'View announcement',
+                      icon: Eye,
+                      onSelect: () => setViewingAnn(ann),
+                    },
+                  ];
+                  if (isHrOrOwner) {
+                    items.push(
+                      {
+                        id: 'edit',
+                        label: 'Edit announcement',
+                        icon: Pencil,
+                        onSelect: () => openEditAnnouncement(ann),
+                      },
+                      {
+                        id: 'delete',
+                        label: 'Delete',
+                        icon: Trash2,
+                        variant: 'danger',
+                        dividerBefore: true,
+                        onSelect: () => setConfirmDeleteAnn(ann),
+                      }
+                    );
+                  }
+                  return (
+                    <div key={ann.id} className="py-4 first:pt-1 last:pb-1 flex items-start justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="font-medium text-sm text-[#100B13] dark:text-white">{ann.title}</div>
+                        <p className="text-xs text-[#29101F]/70 dark:text-[#F2C9D8]/70 mt-1 leading-relaxed whitespace-pre-line line-clamp-3">
+                          {ann.body}
+                        </p>
+                        <div className="text-[11px] text-[#29101F]/50 dark:text-[#F2C9D8]/50 mt-2">
+                          {ann.category.charAt(0).toUpperCase() + ann.category.slice(1)} · {formatDate(ann.created_at)}
+                          {ann.author_name ? ` · ${ann.author_name}` : ''}
+                        </div>
+                      </div>
+                      <div className="shrink-0">
+                        <ActionMenu size="sm" items={items} label={`Actions for ${ann.title}`} />
                       </div>
                     </div>
-                    {isHrOrOwner && (
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => openEditAnnouncement(ann)}
-                          aria-label="Edit announcement"
-                          className="text-[#29101F]/45 dark:text-[#F2C9D8]/45 hover:text-[#007BA7] p-1 cursor-pointer"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteAnn(ann)}
-                          aria-label="Delete announcement"
-                          className="text-[#29101F]/45 dark:text-[#F2C9D8]/45 hover:text-rose-600 p-1 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </CardContent>
@@ -615,16 +629,32 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
         </form>
       </Dialog>
 
+      {/* View Announcement Dialog */}
+      <Dialog
+        open={Boolean(viewingAnn)}
+        onClose={() => setViewingAnn(null)}
+        title={viewingAnn?.title || 'Announcement'}
+        description={
+          viewingAnn
+            ? `${viewingAnn.category.charAt(0).toUpperCase() + viewingAnn.category.slice(1)} · ${formatDate(viewingAnn.created_at)}${viewingAnn.author_name ? ` · ${viewingAnn.author_name}` : ''}`
+            : undefined
+        }
+      >
+        {viewingAnn && (
+          <p className="text-sm text-[#29101F]/80 dark:text-[#F2C9D8]/85 leading-relaxed whitespace-pre-line">
+            {viewingAnn.body}
+          </p>
+        )}
+      </Dialog>
+
       <ConfirmDialog
         open={Boolean(confirmDeleteAnn)}
         onClose={() => setConfirmDeleteAnn(null)}
         onConfirm={() => confirmDeleteAnn && void handleDeleteAnnouncement(confirmDeleteAnn)}
         title="Delete announcement?"
-        description={
-          confirmDeleteAnn
-            ? `"${confirmDeleteAnn.title}" will be permanently removed from your company workspace.`
-            : ''
-        }
+        description="This removes the announcement from your company dashboard immediately."
+        recordName={confirmDeleteAnn?.title}
+        consequences={['This action is recorded in the workspace audit log.']}
         confirmLabel="Delete"
         busy={annDeleting}
       />

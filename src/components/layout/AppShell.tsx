@@ -13,6 +13,7 @@ import {
   Bell,
   Settings,
   BarChart3,
+  Trash2,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { AppRoute, NotificationItem } from '../../types/index.ts';
@@ -94,6 +95,36 @@ export function AppShell({
       // Ignore
     }
   };
+
+  const handleMarkOneRead = async (n: NotificationItem) => {
+    if (n.is_read) return;
+    try {
+      await apiFetch(`/api/notifications/${n.id}/read`, { method: 'PATCH' });
+      setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, is_read: true } : item)));
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleDeleteNotification = async (id: string) => {
+    try {
+      await apiFetch(`/api/notifications/${id}`, { method: 'DELETE' });
+      setNotifications((prev) => prev.filter((item) => item.id !== id));
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleClearRead = async () => {
+    try {
+      await apiFetch('/api/notifications/read', { method: 'DELETE' });
+      setNotifications((prev) => prev.filter((item) => !item.is_read));
+    } catch {
+      // Ignore
+    }
+  };
+
+  const readCount = notifications.filter((n) => n.is_read).length;
 
   const activeLabel = navItems.find((n) => n.key === activeRoute)?.label || 'Dashboard';
 
@@ -271,17 +302,28 @@ export function AppShell({
                     transition={{ duration: 0.18, ease: IOS_EASE }}
                     className="fixed sm:absolute left-4 right-4 sm:left-auto sm:right-0 top-[calc(3.9rem+env(safe-area-inset-top))] sm:top-11 sm:w-80 rounded-2xl glass-surface-chrome border shadow-2xl z-40 overflow-hidden"
                   >
-                    <div className="px-4 py-3 border-b border-[#29101F]/10 dark:border-[#F2C9D8]/12 flex items-center justify-between">
+                    <div className="px-4 py-3 border-b border-[#29101F]/10 dark:border-[#F2C9D8]/12 flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[#100B13] dark:text-white">Notifications</span>
-                      {unreadCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => void handleMarkAllRead()}
-                          className="text-[11px] font-medium text-[#007BA7] dark:text-[#5cc2e6] hover:underline cursor-pointer"
-                        >
-                          Mark all read
-                        </button>
-                      )}
+                      <div className="flex items-center gap-3">
+                        {unreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleMarkAllRead()}
+                            className="text-[11px] font-medium text-[#007BA7] dark:text-[#5cc2e6] hover:underline cursor-pointer"
+                          >
+                            Mark all read
+                          </button>
+                        )}
+                        {readCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleClearRead()}
+                            className="text-[11px] font-medium text-[#29101F]/55 dark:text-[#F2C9D8]/55 hover:text-rose-600 cursor-pointer"
+                          >
+                            Clear read
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="max-h-72 overflow-y-auto divide-y divide-[#29101F]/8 dark:divide-[#F2C9D8]/10">
                       {notifications.length === 0 ? (
@@ -290,12 +332,32 @@ export function AppShell({
                         </p>
                       ) : (
                         notifications.map((n) => (
-                          <div key={n.id} className={cn('px-4 py-3 text-xs', !n.is_read && 'brand-notif-unread')}>
-                            <div className="font-medium text-[#100B13] dark:text-white">{n.title}</div>
-                            <div className="text-[#29101F]/65 dark:text-[#F2C9D8]/65 mt-0.5">{n.message}</div>
-                            <div className="text-[10px] text-[#29101F]/45 dark:text-[#F2C9D8]/45 mt-1 font-mono">
-                              {formatDate(n.created_at)}
+                          <div
+                            key={n.id}
+                            onClick={() => void handleMarkOneRead(n)}
+                            className={cn(
+                              'px-4 py-3 text-xs flex items-start justify-between gap-2 cursor-pointer hover:bg-[#F2C9D8]/10 dark:hover:bg-white/[0.03] transition-colors',
+                              !n.is_read && 'brand-notif-unread'
+                            )}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-medium text-[#100B13] dark:text-white">{n.title}</div>
+                              <div className="text-[#29101F]/65 dark:text-[#F2C9D8]/65 mt-0.5">{n.message}</div>
+                              <div className="text-[10px] text-[#29101F]/45 dark:text-[#F2C9D8]/45 mt-1 font-mono">
+                                {formatDate(n.created_at)}
+                              </div>
                             </div>
+                            <button
+                              type="button"
+                              aria-label="Delete notification"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteNotification(n.id);
+                              }}
+                              className="h-7 w-7 rounded-lg shrink-0 inline-flex items-center justify-center text-[#29101F]/40 dark:text-[#F2C9D8]/40 hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         ))
                       )}

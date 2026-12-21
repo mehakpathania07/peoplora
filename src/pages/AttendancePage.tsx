@@ -1,9 +1,10 @@
 import * as React from 'react';
-import { Clock, LogIn, LogOut, CheckCircle2 } from 'lucide-react';
+import { Clock, LogIn, LogOut, CheckCircle2, Eye, Pencil } from 'lucide-react';
 import type { AttendanceRecord, AttendanceStatus, Employee } from '../types/index.ts';
 import { useAuth } from '../hooks/useAuth.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { formatDate, formatDuration, formatTime, getErrorMessage, todayIsoDate } from '../lib/utils.ts';
+import { ActionMenu, type ActionMenuItem } from '../components/ui/action-menu.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { Input, Label, Select } from '../components/ui/input.tsx';
@@ -33,6 +34,7 @@ export function AttendancePage() {
   const [markDate, setMarkDate] = React.useState(todayIsoDate());
   const [markStatus, setMarkStatus] = React.useState<AttendanceStatus>('present');
   const [markNotes, setMarkNotes] = React.useState('');
+  const [viewingRecord, setViewingRecord] = React.useState<AttendanceRecord | null>(null);
 
   const load = React.useCallback(async () => {
     setError('');
@@ -314,27 +316,55 @@ export function AttendancePage() {
                   <th className="py-3 px-4">Check-in</th>
                   <th className="py-3 px-4">Check-out</th>
                   <th className="py-3 px-4">Duration</th>
-                  <th className="py-3 px-5">Status</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#29101F]/8 dark:divide-[#F2C9D8]/10">
-                {records.map((r) => (
-                  <tr key={r.id} className="hover:bg-[#F2C9D8]/15 dark:hover:bg-white/[0.03]">
-                    <td className="py-3 px-5 font-mono text-xs whitespace-nowrap">{formatDate(r.attendance_date)}</td>
-                    {scope === 'company' && (
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-xs text-[#100B13] dark:text-white">{r.employee_name}</div>
-                        <div className="text-[11px] text-[#29101F]/55 dark:text-[#F2C9D8]/55 font-mono">
-                          {r.employee_code}
-                        </div>
+                {records.map((r) => {
+                  const items: ActionMenuItem[] = [
+                    {
+                      id: 'view',
+                      label: 'View details',
+                      icon: Eye,
+                      onSelect: () => setViewingRecord(r),
+                    },
+                  ];
+                  if (isHrOrOwner) {
+                    items.push({
+                      id: 'edit',
+                      label: 'Edit attendance',
+                      icon: Pencil,
+                      onSelect: () => {
+                        setMarkEmpId(r.employee_id);
+                        setMarkDate(r.attendance_date);
+                        setMarkStatus(r.status);
+                        setMarkNotes(r.notes || '');
+                        setMarkOpen(true);
+                      },
+                    });
+                  }
+                  return (
+                    <tr key={r.id} className="hover:bg-[#F2C9D8]/15 dark:hover:bg-white/[0.03]">
+                      <td className="py-3 px-5 font-mono text-xs whitespace-nowrap">{formatDate(r.attendance_date)}</td>
+                      {scope === 'company' && (
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-xs text-[#100B13] dark:text-white">{r.employee_name}</div>
+                          <div className="text-[11px] text-[#29101F]/55 dark:text-[#F2C9D8]/55 font-mono">
+                            {r.employee_code}
+                          </div>
+                        </td>
+                      )}
+                      <td className="py-3 px-4 font-mono text-xs whitespace-nowrap">{formatTime(r.check_in, company?.timezone)}</td>
+                      <td className="py-3 px-4 font-mono text-xs whitespace-nowrap">{formatTime(r.check_out, company?.timezone)}</td>
+                      <td className="py-3 px-4 font-mono text-xs whitespace-nowrap">{formatDuration(r.work_minutes)}</td>
+                      <td className="py-3 px-4"><StatusText status={r.status} /></td>
+                      <td className="py-3 px-5 text-right">
+                        <ActionMenu items={items} label="Attendance record actions" />
                       </td>
-                    )}
-                    <td className="py-3 px-4 font-mono text-xs whitespace-nowrap">{formatTime(r.check_in, company?.timezone)}</td>
-                    <td className="py-3 px-4 font-mono text-xs whitespace-nowrap">{formatTime(r.check_out, company?.timezone)}</td>
-                    <td className="py-3 px-4 font-mono text-xs whitespace-nowrap">{formatDuration(r.work_minutes)}</td>
-                    <td className="py-3 px-5"><StatusText status={r.status} /></td>
-                  </tr>
-                ))}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -379,6 +409,40 @@ export function AttendancePage() {
             <Button type="submit" disabled={actionBusy}>Save</Button>
           </div>
         </form>
+      </Dialog>
+      {/* Attendance Details Modal (Historical records are never deleted) */}
+      <Dialog
+        open={Boolean(viewingRecord)}
+        onClose={() => setViewingRecord(null)}
+        size="sm"
+        title="Attendance details"
+        description={viewingRecord ? formatDate(viewingRecord.attendance_date) : undefined}
+      >
+        {viewingRecord && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              {viewingRecord.employee_name && (
+                <div className="col-span-2">
+                  <span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Employee</span>
+                  <span className="font-medium">{viewingRecord.employee_name} ({viewingRecord.employee_code})</span>
+                </div>
+              )}
+              <div><span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Check-in</span><span className="font-mono font-medium">{formatTime(viewingRecord.check_in, company?.timezone)}</span></div>
+              <div><span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Check-out</span><span className="font-mono font-medium">{formatTime(viewingRecord.check_out, company?.timezone)}</span></div>
+              <div><span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Duration</span><span className="font-mono font-medium">{formatDuration(viewingRecord.work_minutes)}</span></div>
+              <div><span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block">Status</span><StatusText status={viewingRecord.status} /></div>
+            </div>
+            {viewingRecord.notes && (
+              <div className="pt-2 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12">
+                <span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55 block mb-1">Notes</span>
+                <p className="leading-relaxed whitespace-pre-line">{viewingRecord.notes}</p>
+              </div>
+            )}
+            <p className="text-[11px] text-[#29101F]/50 dark:text-[#F2C9D8]/50 pt-2 border-t border-[#29101F]/10 dark:border-[#F2C9D8]/12">
+              Attendance entries cannot be deleted so monthly reports and payroll history stay accurate. HR/Admin can edit status or notes if a correction is needed.
+            </p>
+          </div>
+        )}
       </Dialog>
     </div>
   );

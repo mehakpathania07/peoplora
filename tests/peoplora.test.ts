@@ -28,12 +28,18 @@ import {
   computeInvitationExpiry,
   deriveInvitationStatus,
   generateInvitationToken,
+  getRequestPublicHost,
   hashInvitationToken,
   isValidInvitationTokenFormat,
   maskEmail,
   normalizeEmployeeCode,
 } from '../server/lib/invitations.ts';
-import { buildWhatsAppInviteShareUrl, isSafeHttpUrl } from '../src/lib/inviteShare.ts';
+import {
+  buildWhatsAppInviteShareUrl,
+  extractInvitationTokenFromUrl,
+  hasValidInviteTokenInUrl,
+  isSafeHttpUrl,
+} from '../src/lib/inviteShare.ts';
 import {
   BRAND_ACCENT_PRESETS,
   DEFAULT_BRAND_ACCENT,
@@ -54,6 +60,14 @@ import {
 } from '../server/lib/monthlyReport.ts';
 import { buildMonthlyReportExcelBuffer } from '../server/lib/monthlyReportExcel.ts';
 import { createApiApp } from '../server/app.ts';
+import {
+  assertCanArchiveOrDeleteEmployee,
+  assertCanCancelLeaveRequest,
+  assertCanChangeEmployeeRole,
+  assertCanDeleteJobOpening,
+  assertCanDeleteSalaryRecord,
+  assertCanEditLeaveRequest,
+} from '../server/lib/recordGuards.ts';
 import type { Company, Employee, UserRole } from '../src/types/index.ts';
 
 function runMiddleware(
@@ -575,6 +589,16 @@ test('Express API enforces auth after logout, security headers, safe CORS, and c
       { method: 'GET', path: '/api/reports/monthly' },
       { method: 'GET', path: '/api/reports/monthly?month=11&year=2026' },
       { method: 'GET', path: '/api/reports/monthly/export/excel?month=11&year=2026' },
+      { method: 'GET', path: '/api/employees/emp_test/details' },
+      { method: 'POST', path: '/api/employees/emp_test/archive' },
+      { method: 'DELETE', path: '/api/employees/emp_test' },
+      { method: 'PATCH', path: '/api/workspace/departments/dept_test' },
+      { method: 'GET', path: '/api/workspace/departments/dept_test/dependencies' },
+      { method: 'DELETE', path: '/api/recruitment/jobs/job_test' },
+      { method: 'DELETE', path: '/api/recruitment/candidates/can_test' },
+      { method: 'PATCH', path: '/api/leaves/lr_test' },
+      { method: 'DELETE', path: '/api/notifications/ntf_test' },
+      { method: 'DELETE', path: '/api/notifications/read' },
     ];
 
     for (const req of protectedRequests) {
@@ -755,9 +779,13 @@ test('invitation email masking and link builder avoid PII leaks and unsafe hosts
   assert.equal(buildAcceptInviteUrl(tok, 'evil.com/path?x=1'), validUrl);
 });
 
-test('WhatsApp invitation share URLs encode HR/Admin and Employee links safely and reject unsafe protocols', () => {
-  const inviteUrl = 'https://peoplora.example.com/accept-invite?token=abc_123';
+test('WhatsApp invitation share URLs encode HR/Admin and Employee links safely and reject unsafe or tokenless URLs', () => {
+  const token = generateInvitationToken();
+  const inviteUrl = `https://peoplora.example.com/accept-invite?token=${token}`;
   assert.equal(isSafeHttpUrl(inviteUrl), true);
+  assert.equal(hasValidInviteTokenInUrl(inviteUrl), true);
+  assert.equal(hasValidInviteTokenInUrl('https://peoplora.example.com/accept-invite'), false);
+  assert.equal(hasValidInviteTokenInUrl('https://peoplora.example.com/accept-invite?token=short'), false);
   assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
   assert.equal(isSafeHttpUrl(''), false);
 
@@ -778,6 +806,7 @@ test('WhatsApp invitation share URLs encode HR/Admin and Employee links safely a
   assert.match(decodedHr, /shared separately/i);
   assert.equal(/EMP-\d+/i.test(decodedHr), false);
   assert.ok(decodedHr.includes(inviteUrl));
+  assert.equal(extractInvitationTokenFromUrl(inviteUrl), token);
 
   const empShare = buildWhatsAppInviteShareUrl({
     employeeName: 'Rohan Verma',
@@ -789,6 +818,17 @@ test('WhatsApp invitation share URLs encode HR/Admin and Employee links safely a
   const decodedEmp = decodeURIComponent(empShare.replace('https://wa.me/?text=', ''));
   assert.match(decodedEmp, /Employee/);
   assert.equal(/EMP-\d+/i.test(decodedEmp), false);
+  assert.ok(decodedEmp.includes(inviteUrl));
+
+  // Bare URL without security token must never produce a broken WhatsApp link
+  assert.equal(
+    buildWhatsAppInviteShareUrl({
+      employeeName: 'Missing Token',
+      roleLabelText: 'Employee',
+      inviteUrl: 'https://peoplora.example.com/accept-invite',
+    }),
+    null
+  );
 
   assert.equal(
     buildWhatsAppInviteShareUrl({
@@ -798,6 +838,64 @@ test('WhatsApp invitation share URLs encode HR/Admin and Employee links safely a
     }),
     null
   );
+});
+
+test('invitation token URL builder and parser preserve tokens across proxies, trailing slashes, and encoding', () => {
+  const token = generateInvitationToken();
+  const baseEnv = {
+    PORT: 3000,
+    SUPABASE_URL: '',
+    SUPABASE_ANON_KEY: '',
+    SUPABASE_SERVICE_ROLE_KEY: '',
+    INVITE_EXPIRY_HOURS: 72,
+  };
+
+  // Invalid or empty tokens must never produce an /accept-invite URL
+  assert.equal(buildAcceptInviteUrl('', 'app.peoplora.in', { ...baseEnv, NODE_ENV: 'production', APP_URL: 'https://app.peoplora.in' }), null);
+  assert.equal(buildAcceptInviteUrl('short', 'app.peoplora.in', { ...baseEnv, NODE_ENV: 'production', APP_URL: 'https://app.peoplora.in' }), null);
+
+  // Unset APP_URL uses validated request host rather than leaking localhost:3000
+  assert.equal(
+    buildAcceptInviteUrl(token, 'preview.peoplora.in', { ...baseEnv, NODE_ENV: 'development', APP_URL: '' }),
+    `https://preview.peoplora.in/accept-invite?token=${encodeURIComponent(token)}`
+  );
+
+  // Localhost APP_URL in dev yields to non-local request host when present
+  assert.equal(
+    buildAcceptInviteUrl(token, 'preview.peoplora.in', { ...baseEnv, NODE_ENV: 'development', APP_URL: 'http://localhost:3000' }),
+    `https://preview.peoplora.in/accept-invite?token=${encodeURIComponent(token)}`
+  );
+
+  // Production APP_URL takes precedence over Host header (prevents Host-header poisoning)
+  assert.equal(
+    buildAcceptInviteUrl(token, 'evil.example.com', { ...baseEnv, NODE_ENV: 'production', APP_URL: 'https://app.peoplora.in' }),
+    `https://app.peoplora.in/accept-invite?token=${encodeURIComponent(token)}`
+  );
+
+  // getRequestPublicHost prefers valid x-forwarded-host and rejects malformed hosts
+  assert.equal(
+    getRequestPublicHost({
+      'x-forwarded-host': 'ais-pre.example.com, proxy.internal',
+      host: '127.0.0.1:3000',
+    }),
+    'ais-pre.example.com'
+  );
+  assert.equal(
+    getRequestPublicHost({
+      'x-forwarded-host': 'evil.com/path?x=1',
+      host: 'app.peoplora.in',
+    }),
+    'app.peoplora.in'
+  );
+
+  // extractInvitationTokenFromUrl handles standard, trailing slash, encoded, punctuation, and hash variants
+  assert.equal(extractInvitationTokenFromUrl(`https://app.peoplora.in/accept-invite?token=${token}`), token);
+  assert.equal(extractInvitationTokenFromUrl(`https://app.peoplora.in/accept-invite/?token=${token}`), token);
+  assert.equal(extractInvitationTokenFromUrl(`https://app.peoplora.in/accept-invite?token=${encodeURIComponent(encodeURIComponent(token))}`), token);
+  assert.equal(extractInvitationTokenFromUrl(`https://app.peoplora.in/accept-invite?token=${token}.`), token);
+  assert.equal(extractInvitationTokenFromUrl(`https://app.peoplora.in/accept-invite#?token=${token}`), token);
+  assert.equal(extractInvitationTokenFromUrl('https://app.peoplora.in/accept-invite'), '');
+  assert.equal(extractInvitationTokenFromUrl('https://app.peoplora.in/accept-invite?token=too-short'), '');
 });
 
 test('brand accent engine validates hex colors safely and normalizes to uppercase', () => {
@@ -1212,3 +1310,229 @@ test('Reports API middleware blocks employee role from company-wide reports and 
   );
 });
 
+test('recordGuards enforce employee archive, owner protection, and role-change rules', () => {
+  // Employees cannot deactivate, archive, or delete anyone
+  const empAttempt = assertCanArchiveOrDeleteEmployee({
+    actorRole: 'employee',
+    actorId: 'emp_1',
+    targetRole: 'employee',
+    targetId: 'emp_2',
+    activeOwnerCount: 1,
+    action: 'archive',
+  });
+  assert.equal(empAttempt.allowed, false);
+  assert.equal(empAttempt.status, 403);
+  assert.equal(empAttempt.code, 'FORBIDDEN');
+
+  // HR/Admin cannot manage hr_admin or company_owner accounts
+  for (const targetRole of ['hr_admin', 'company_owner'] as const) {
+    const res = assertCanArchiveOrDeleteEmployee({
+      actorRole: 'hr_admin',
+      actorId: 'hr_1',
+      targetRole,
+      targetId: 'target_1',
+      activeOwnerCount: 2,
+      action: 'archive',
+    });
+    assert.equal(res.allowed, false);
+    assert.equal(res.status, 403);
+  }
+
+  // HR/Admin CAN archive a regular employee
+  assert.equal(
+    assertCanArchiveOrDeleteEmployee({
+      actorRole: 'hr_admin',
+      actorId: 'hr_1',
+      targetRole: 'employee',
+      targetId: 'emp_2',
+      activeOwnerCount: 1,
+      action: 'archive',
+    }).allowed,
+    true
+  );
+
+  // Self-action blocked for HR (400) and requires owner process for Owner (403)
+  const hrSelf = assertCanArchiveOrDeleteEmployee({
+    actorRole: 'hr_admin',
+    actorId: 'hr_1',
+    targetRole: 'hr_admin',
+    targetId: 'hr_1',
+    activeOwnerCount: 1,
+    action: 'deactivate',
+  });
+  assert.equal(hrSelf.allowed, false);
+  assert.equal(hrSelf.status, 400);
+  assert.equal(hrSelf.code, 'SELF_ACTION_BLOCKED');
+
+  const ownerSelf = assertCanArchiveOrDeleteEmployee({
+    actorRole: 'company_owner',
+    actorId: 'own_1',
+    targetRole: 'company_owner',
+    targetId: 'own_1',
+    activeOwnerCount: 2,
+    action: 'delete',
+  });
+  assert.equal(ownerSelf.allowed, false);
+  assert.equal(ownerSelf.status, 403);
+  assert.equal(ownerSelf.code, 'OWNER_DELETE_PROCESS_REQUIRED');
+
+  // Last active company_owner cannot be deactivated, archived, or deleted
+  const lastOwner = assertCanArchiveOrDeleteEmployee({
+    actorRole: 'company_owner',
+    actorId: 'own_actor',
+    targetRole: 'company_owner',
+    targetId: 'own_last',
+    activeOwnerCount: 1,
+    action: 'archive',
+  });
+  assert.equal(lastOwner.allowed, false);
+  assert.equal(lastOwner.status, 409);
+  assert.equal(lastOwner.code, 'LAST_COMPANY_OWNER');
+
+  // Direct delete of another owner requires separate secure ownership transfer process
+  const deleteOtherOwner = assertCanArchiveOrDeleteEmployee({
+    actorRole: 'company_owner',
+    actorId: 'own_1',
+    targetRole: 'company_owner',
+    targetId: 'own_2',
+    activeOwnerCount: 2,
+    action: 'delete',
+  });
+  assert.equal(deleteOtherOwner.allowed, false);
+  assert.equal(deleteOtherOwner.status, 403);
+  assert.equal(deleteOtherOwner.code, 'OWNER_DELETE_PROCESS_REQUIRED');
+
+  // Company Owner CAN archive hr_admin or employee
+  assert.equal(
+    assertCanArchiveOrDeleteEmployee({
+      actorRole: 'company_owner',
+      actorId: 'own_1',
+      targetRole: 'hr_admin',
+      targetId: 'hr_1',
+      activeOwnerCount: 1,
+      action: 'archive',
+    }).allowed,
+    true
+  );
+
+  // Role change guards: non-owner blocked, self-demotion blocked, last-owner demotion blocked
+  assert.equal(
+    assertCanChangeEmployeeRole({
+      actorRole: 'hr_admin',
+      actorId: 'hr_1',
+      targetRole: 'employee',
+      targetId: 'emp_2',
+      nextRole: 'hr_admin',
+      activeOwnerCount: 1,
+    }).status,
+    403
+  );
+  assert.equal(
+    assertCanChangeEmployeeRole({
+      actorRole: 'company_owner',
+      actorId: 'own_1',
+      targetRole: 'company_owner',
+      targetId: 'own_1',
+      nextRole: 'hr_admin',
+      activeOwnerCount: 2,
+    }).code,
+    'SELF_ROLE_CHANGE_BLOCKED'
+  );
+  const demoteLast = assertCanChangeEmployeeRole({
+    actorRole: 'company_owner',
+    actorId: 'own_1',
+    targetRole: 'company_owner',
+    targetId: 'own_2',
+    nextRole: 'hr_admin',
+    activeOwnerCount: 1,
+  });
+  assert.equal(demoteLast.allowed, false);
+  assert.equal(demoteLast.status, 409);
+  assert.equal(demoteLast.code, 'LAST_COMPANY_OWNER');
+});
+
+test('recordGuards protect job openings with candidates, paid salaries, and non-pending leaves', () => {
+  // Job opening deletion blocked when linked candidates exist
+  assert.equal(assertCanDeleteJobOpening(0).allowed, true);
+  const jobWithCandidates = assertCanDeleteJobOpening(3);
+  assert.equal(jobWithCandidates.allowed, false);
+  assert.equal(jobWithCandidates.status, 409);
+  assert.equal(jobWithCandidates.code, 'HAS_DEPENDENCIES');
+
+  // Salary deletion: Owner only, and paid records are audit-locked
+  assert.equal(assertCanDeleteSalaryRecord('draft', 'hr_admin').status, 403);
+  assert.equal(assertCanDeleteSalaryRecord('draft', 'employee').status, 403);
+  const paidLock = assertCanDeleteSalaryRecord('paid', 'company_owner');
+  assert.equal(paidLock.allowed, false);
+  assert.equal(paidLock.status, 409);
+  assert.equal(paidLock.code, 'PAID_RECORD_LOCKED');
+  assert.equal(assertCanDeleteSalaryRecord('draft', 'company_owner').allowed, true);
+  assert.equal(assertCanDeleteSalaryRecord('verified', 'company_owner').allowed, true);
+
+  // Leave edit: requester only, pending only
+  assert.equal(
+    assertCanEditLeaveRequest({
+      actorRole: 'employee',
+      actorEmployeeId: 'emp_1',
+      leaveEmployeeId: 'emp_1',
+      status: 'pending',
+    }).allowed,
+    true
+  );
+  assert.equal(
+    assertCanEditLeaveRequest({
+      actorRole: 'employee',
+      actorEmployeeId: 'emp_1',
+      leaveEmployeeId: 'emp_1',
+      status: 'approved',
+    }).status,
+    409
+  );
+  assert.equal(
+    assertCanEditLeaveRequest({
+      actorRole: 'hr_admin',
+      actorEmployeeId: 'hr_1',
+      leaveEmployeeId: 'emp_1',
+      status: 'pending',
+    }).status,
+    403
+  );
+
+  // Leave cancel: pending only, requester or HR/Owner
+  assert.equal(
+    assertCanCancelLeaveRequest({
+      actorRole: 'employee',
+      actorEmployeeId: 'emp_1',
+      leaveEmployeeId: 'emp_1',
+      status: 'pending',
+    }).allowed,
+    true
+  );
+  assert.equal(
+    assertCanCancelLeaveRequest({
+      actorRole: 'hr_admin',
+      actorEmployeeId: 'hr_1',
+      leaveEmployeeId: 'emp_1',
+      status: 'pending',
+    }).allowed,
+    true
+  );
+  assert.equal(
+    assertCanCancelLeaveRequest({
+      actorRole: 'employee',
+      actorEmployeeId: 'emp_2',
+      leaveEmployeeId: 'emp_1',
+      status: 'pending',
+    }).status,
+    403
+  );
+  assert.equal(
+    assertCanCancelLeaveRequest({
+      actorRole: 'company_owner',
+      actorEmployeeId: 'own_1',
+      leaveEmployeeId: 'emp_1',
+      status: 'approved',
+    }).status,
+    409
+  );
+});

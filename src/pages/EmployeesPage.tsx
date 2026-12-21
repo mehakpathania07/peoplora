@@ -1,10 +1,34 @@
 import * as React from 'react';
-import { Plus, Search, Users, Eye, Pencil, UserCheck, UserX, Mail, Ban, Copy, Check, MessageCircle } from 'lucide-react';
-import type { Department, Designation, Employee, EmploymentType, InvitationStatus, Location, Shift, UserRole } from '../types/index.ts';
+import { Plus, Search, Users, Eye, Pencil, UserCheck, UserX, Mail, Ban, Copy, Check, MessageCircle, Archive } from 'lucide-react';
+import type {
+  AttendanceRecord,
+  Department,
+  Designation,
+  Employee,
+  EmploymentType,
+  InvitationStatus,
+  LeaveBalance,
+  LeaveRequest,
+  Location,
+  SalaryRecord,
+  Shift,
+  UserRole,
+} from '../types/index.ts';
 import { useAuth } from '../hooks/useAuth.tsx';
 import { apiFetch } from '../lib/api.ts';
-import { buildWhatsAppInviteShareUrl } from '../lib/inviteShare.ts';
-import { employmentTypeLabel, formatDate, getErrorMessage, roleLabel, todayIsoDate } from '../lib/utils.ts';
+import { buildWhatsAppInviteShareUrl, hasValidInviteTokenInUrl } from '../lib/inviteShare.ts';
+import {
+  employmentTypeLabel,
+  formatDate,
+  formatDuration,
+  formatINR,
+  formatMonthYear,
+  formatTime,
+  getErrorMessage,
+  roleLabel,
+  todayIsoDate,
+} from '../lib/utils.ts';
+import { ActionMenu, type ActionMenuItem } from '../components/ui/action-menu.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card } from '../components/ui/card.tsx';
 import { ConfirmDialog } from '../components/ui/confirm-dialog.tsx';
@@ -12,6 +36,16 @@ import { Dialog } from '../components/ui/dialog.tsx';
 import { Input, Label, Select, Textarea } from '../components/ui/input.tsx';
 import { EmptyState, ErrorBanner, StatusText, TableSkeleton } from '../components/ui/feedback.tsx';
 import { useToast } from '../components/ui/toast.tsx';
+
+interface EmployeeDetailsPayload {
+  employee: Employee;
+  restricted: boolean;
+  attendance: AttendanceRecord[];
+  leave_requests: LeaveRequest[];
+  leave_balances: LeaveBalance[];
+  salary_records: SalaryRecord[];
+  invitation: { id: string | null; status: InvitationStatus; expires_at: string | null } | null;
+}
 
 interface WorkspaceCatalog {
   departments: Department[];
@@ -126,7 +160,13 @@ export function EmployeesPage() {
   const [formOpen, setFormOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<Employee | null>(null);
   const [viewing, setViewing] = React.useState<Employee | null>(null);
+  const [detailTab, setDetailTab] = React.useState<'profile' | 'attendance' | 'leaves' | 'payroll'>('profile');
+  const [detailsLoading, setDetailsLoading] = React.useState(false);
+  const [detailsError, setDetailsError] = React.useState('');
+  const [detailsData, setDetailsData] = React.useState<EmployeeDetailsPayload | null>(null);
   const [confirmDeactivate, setConfirmDeactivate] = React.useState<Employee | null>(null);
+  const [confirmArchive, setConfirmArchive] = React.useState<Employee | null>(null);
+  const [archiveReason, setArchiveReason] = React.useState('');
   const [statusBusy, setStatusBusy] = React.useState(false);
   const [form, setForm] = React.useState(emptyForm);
   const [saving, setSaving] = React.useState(false);
@@ -267,13 +307,15 @@ export function EmployeesPage() {
         if (form.send_invite) {
           if (res.invite_error) {
             showError(`Employee added, but invitation could not be created: ${res.invite_error}`);
+          } else if (!hasValidInviteTokenInUrl(res.invite_url)) {
+            showError('Employee added, but the generated invitation link is missing its security token. Please click Send Invite to regenerate.');
           } else {
             setCopiedInviteUrl(false);
             setIssuedInvite({
               employeeName: res.employee.full_name,
               employeeCode: res.employee.employee_code,
               role: res.employee.role,
-              inviteUrl: res.invite_url ?? null,
+              inviteUrl: res.invite_url.trim(),
               expiresAt: res.invitation?.expires_at,
             });
             showSuccess('Employee added and single-use invitation link created.');
@@ -309,12 +351,56 @@ export function EmployeesPage() {
     }
   };
 
+  const openViewDetails = async (emp: Employee) => {
+    setViewing(emp);
+    setDetailTab('profile');
+    setDetailsData(null);
+    setDetailsError('');
+    setDetailsLoading(true);
+    try {
+      const res = await apiFetch<EmployeeDetailsPayload>(`/api/employees/${emp.id}/details`);
+      setDetailsData(res);
+    } catch (err) {
+      setDetailsError(getErrorMessage(err));
+    } finally {
+      setDetailsLoading(false);
+    }
+  };
+
   const handleToggleStatus = (emp: Employee) => {
     if (emp.employment_status === 'active') {
       setConfirmDeactivate(emp);
       return;
     }
     void executeStatusChange(emp);
+  };
+
+  const executeArchive = async (emp: Employee) => {
+    setStatusBusy(true);
+    try {
+      await apiFetch(`/api/employees/${emp.id}/archive`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: archiveReason.trim() }),
+      });
+      showSuccess(`${emp.full_name} archived safely. Historical records were preserved.`);
+      setConfirmArchive(null);
+      setArchiveReason('');
+      if (viewing?.id === emp.id) {
+        setViewing(null);
+      }
+      await loadData();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setStatusBusy(false);
+    }
+  };
+
+  const canArchiveEmployee = (emp: Employee) => {
+    if (!isHrOrOwner || emp.id === me?.id) return false;
+    if (emp.role === 'company_owner') return false; // Requires separate ownership transfer process
+    if (emp.role === 'hr_admin' && !isOwner) return false;
+    return true;
   };
 
   const handleSendInvite = async (emp: Employee) => {
@@ -327,12 +413,16 @@ export function EmployeesPage() {
         method: 'POST',
         body: JSON.stringify({ employee_id: emp.id }),
       });
+      if (!hasValidInviteTokenInUrl(res.invite_url)) {
+        showError('Could not generate a complete invitation link with a security token. Please try again.');
+        return;
+      }
       setCopiedInviteUrl(false);
       setIssuedInvite({
         employeeName: emp.full_name,
         employeeCode: emp.employee_code,
         role: emp.role,
-        inviteUrl: res.invite_url,
+        inviteUrl: res.invite_url.trim(),
         expiresAt: res.invitation.expires_at,
       });
       showSuccess(`Single-use invitation link created for ${emp.full_name}.`);
@@ -361,8 +451,11 @@ export function EmployeesPage() {
   };
 
   const handleCopyInviteUrl = async () => {
-    const url = issuedInvite?.inviteUrl;
-    if (!url) return;
+    const url = issuedInvite?.inviteUrl?.trim();
+    if (!hasValidInviteTokenInUrl(url)) {
+      showError('Invitation link is missing its security token. Please regenerate the invitation.');
+      return;
+    }
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(url);
@@ -559,73 +652,73 @@ export function EmployeesPage() {
                     <td className="py-3 px-4">
                       <StatusText status={emp.employment_status} />
                     </td>
-                    <td className="py-3 px-5">
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setViewing(emp)}
-                          title="View profile"
-                          aria-label={`View ${emp.full_name}`}
-                          className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:bg-[#29101F]/8 dark:hover:bg-white/10 hover:text-[#100B13] dark:hover:text-white cursor-pointer"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                        {canManageInvite(emp) && inviteEnabled && (
-                          <button
-                            type="button"
-                            disabled={inviteBusyId === emp.id}
-                            onClick={() => void handleSendInvite(emp)}
-                            title={
+                    <td className="py-3 px-5 text-right">
+                      {(() => {
+                        const items: ActionMenuItem[] = [
+                          {
+                            id: 'view',
+                            label: 'View details',
+                            icon: Eye,
+                            onSelect: () => void openViewDetails(emp),
+                          },
+                        ];
+                        if (isHrOrOwner || emp.id === me?.id) {
+                          items.push({
+                            id: 'edit',
+                            label: emp.id === me?.id && !isHrOrOwner ? 'Update contact info' : 'Edit employee',
+                            icon: Pencil,
+                            onSelect: () => openEdit(emp),
+                          });
+                        }
+                        if (canManageInvite(emp) && inviteEnabled) {
+                          items.push({
+                            id: 'invite',
+                            label:
                               emp.invitation_status === 'pending' ||
                               emp.invitation_status === 'awaiting_verification'
-                                ? 'Regenerate invitation link'
-                                : 'Generate invitation link'
-                            }
-                            aria-label={`Generate invitation link for ${emp.full_name}`}
-                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#007BA7] dark:text-[#5cc2e6] hover:bg-[#007BA7]/10 cursor-pointer disabled:opacity-50"
-                          >
-                            <Mail className="h-4 w-4" />
-                          </button>
-                        )}
-                        {canManageInvite(emp) && emp.pending_invitation_id && (
-                          <button
-                            type="button"
-                            disabled={inviteBusyId === emp.id}
-                            onClick={() => void handleRevokeInvite(emp)}
-                            title="Revoke pending invitation"
-                            aria-label={`Revoke invitation for ${emp.full_name}`}
-                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 cursor-pointer disabled:opacity-50"
-                          >
-                            <Ban className="h-4 w-4" />
-                          </button>
-                        )}
-                        {(isHrOrOwner || emp.id === me?.id) && (
-                          <button
-                            type="button"
-                            onClick={() => openEdit(emp)}
-                            title="Edit employee"
-                            aria-label={`Edit ${emp.full_name}`}
-                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:bg-[#29101F]/8 dark:hover:bg-white/10 hover:text-[#100B13] dark:hover:text-white cursor-pointer"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
-                        )}
-                        {isHrOrOwner && emp.id !== me?.id && (emp.role !== 'company_owner' || isOwner) && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleStatus(emp)}
-                            title={emp.employment_status === 'active' ? 'Deactivate' : 'Activate'}
-                            aria-label={emp.employment_status === 'active' ? `Deactivate ${emp.full_name}` : `Activate ${emp.full_name}`}
-                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:bg-[#29101F]/8 dark:hover:bg-white/10 hover:text-[#100B13] dark:hover:text-white cursor-pointer"
-                          >
-                            {emp.employment_status === 'active' ? (
-                              <UserX className="h-4 w-4 text-rose-600 dark:text-rose-400" />
-                            ) : (
-                              <UserCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                            )}
-                          </button>
-                        )}
-                      </div>
+                                ? 'Regenerate invite link'
+                                : 'Generate invite link',
+                            icon: Mail,
+                            variant: 'accent',
+                            disabled: inviteBusyId === emp.id,
+                            onSelect: () => void handleSendInvite(emp),
+                            dividerBefore: true,
+                          });
+                        }
+                        if (canManageInvite(emp) && emp.pending_invitation_id) {
+                          items.push({
+                            id: 'revoke',
+                            label: 'Revoke invitation',
+                            icon: Ban,
+                            variant: 'warning',
+                            disabled: inviteBusyId === emp.id,
+                            onSelect: () => void handleRevokeInvite(emp),
+                          });
+                        }
+                        if (isHrOrOwner && emp.id !== me?.id && (emp.role !== 'company_owner' || isOwner)) {
+                          items.push({
+                            id: 'toggle-status',
+                            label: emp.employment_status === 'active' ? 'Deactivate account' : 'Reactivate account',
+                            icon: emp.employment_status === 'active' ? UserX : UserCheck,
+                            variant: emp.employment_status === 'active' ? 'warning' : 'accent',
+                            onSelect: () => handleToggleStatus(emp),
+                            dividerBefore: true,
+                          });
+                        }
+                        if (canArchiveEmployee(emp)) {
+                          items.push({
+                            id: 'archive',
+                            label: 'Archive / Remove',
+                            icon: Archive,
+                            variant: 'danger',
+                            onSelect: () => {
+                              setArchiveReason('');
+                              setConfirmArchive(emp);
+                            },
+                          });
+                        }
+                        return <ActionMenu items={items} label={`Actions for ${emp.full_name}`} />;
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -892,87 +985,244 @@ export function EmployeesPage() {
         </form>
       </Dialog>
 
-      {/* View Profile Dialog */}
+      {/* View Complete Employee Details Dialog */}
       <Dialog
         open={Boolean(viewing)}
         onClose={() => setViewing(null)}
+        size="lg"
         title={viewing?.full_name || 'Employee profile'}
         description={viewing ? `${viewing.employee_code} · ${roleLabel(viewing.role)}` : undefined}
       >
-        {viewing && (
-          <div className="space-y-4 text-sm">
-            <div className="flex items-center gap-3 pb-3 border-b border-[#29101F]/8 dark:border-[#F2C9D8]/10">
-              <EmployeeAvatar name={viewing.full_name} photoUrl={viewing.photo_url} size="md" />
-              <div className="min-w-0">
-                <div className="font-medium text-[#100B13] dark:text-white truncate">{viewing.full_name}</div>
-                <div className="text-xs text-[#29101F]/60 dark:text-[#F2C9D8]/60 truncate">
-                  {viewing.designation_title || roleLabel(viewing.role)}
-                  {viewing.department_name ? ` · ${viewing.department_name}` : ''}
+        {viewing && (() => {
+          const activeEmp = detailsData?.employee || viewing;
+          const restricted = detailsData?.restricted ?? (!isHrOrOwner && viewing.id !== me?.id);
+          return (
+            <div className="space-y-4 text-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#29101F]/8 dark:border-[#F2C9D8]/10">
+                <div className="flex items-center gap-3 min-w-0">
+                  <EmployeeAvatar name={activeEmp.full_name} photoUrl={activeEmp.photo_url} size="md" />
+                  <div className="min-w-0">
+                    <div className="font-medium text-[#100B13] dark:text-white truncate">{activeEmp.full_name}</div>
+                    <div className="text-xs text-[#29101F]/60 dark:text-[#F2C9D8]/60 truncate">
+                      {activeEmp.designation_title || roleLabel(activeEmp.role)}
+                      {activeEmp.department_name ? ` · ${activeEmp.department_name}` : ''}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <StatusText status={activeEmp.employment_status} />
+                  {(isHrOrOwner || activeEmp.id === me?.id) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setViewing(null);
+                        openEdit(activeEmp);
+                      }}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit
+                    </Button>
+                  )}
+                  {canArchiveEmployee(activeEmp) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-rose-600 dark:text-rose-400"
+                      onClick={() => {
+                        setArchiveReason('');
+                        setConfirmArchive(activeEmp);
+                      }}
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                      Archive
+                    </Button>
+                  )}
                 </div>
               </div>
+
+              {!restricted && (
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F6F1F3] dark:bg-[#29101F]/80 w-fit overflow-x-auto max-w-full">
+                  {([
+                    { id: 'profile', label: 'Profile' },
+                    { id: 'attendance', label: `Attendance (${detailsData?.attendance.length ?? 0})` },
+                    { id: 'leaves', label: `Leave (${detailsData?.leave_requests.length ?? 0})` },
+                    { id: 'payroll', label: `Payroll (${detailsData?.salary_records.length ?? 0})` },
+                  ] as const).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setDetailTab(t.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                        detailTab === t.id
+                          ? 'brand-pill-active'
+                          : 'text-[#29101F]/65 dark:text-[#F2C9D8]/65 hover:text-[#100B13] dark:hover:text-white'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {detailsError && <ErrorBanner message={detailsError} />}
+
+              {detailTab === 'profile' || restricted ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-3 gap-x-6 text-xs">
+                    <div>
+                      <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Email</div>
+                      <div className="text-[#100B13] dark:text-white font-medium mt-0.5 break-all">
+                        {activeEmp.email || (restricted ? 'Private' : 'Pending verification')}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Phone</div>
+                      <div className="text-[#100B13] dark:text-white font-medium mt-0.5">
+                        {activeEmp.phone || (restricted ? 'Private' : '—')}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Department</div>
+                      <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{activeEmp.department_name || '—'}</div>
+                    </div>
+                    <div>
+                      <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Designation</div>
+                      <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{activeEmp.designation_title || '—'}</div>
+                    </div>
+                    <div>
+                      <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Location</div>
+                      <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{activeEmp.location_name || '—'}</div>
+                    </div>
+                    <div>
+                      <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Shift</div>
+                      <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{activeEmp.shift_name || 'Default / Unassigned'}</div>
+                    </div>
+                    <div>
+                      <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Reporting manager</div>
+                      <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{activeEmp.manager_name || '—'}</div>
+                    </div>
+                    <div>
+                      <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Joining date</div>
+                      <div className="font-mono text-[#100B13] dark:text-white font-medium mt-0.5">
+                        {formatDate(activeEmp.joining_date)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Employment type</div>
+                      <div className="text-[#100B13] dark:text-white font-medium mt-0.5">
+                        {employmentTypeLabel(activeEmp.employment_type)}
+                      </div>
+                    </div>
+                    {isHrOrOwner && (
+                      <div>
+                        <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Account invitation</div>
+                        <div className="mt-0.5">
+                          <InviteStatusText status={detailsData?.invitation?.status ?? activeEmp.invitation_status} />
+                        </div>
+                      </div>
+                    )}
+                    {!restricted && (
+                      <div className="sm:col-span-2">
+                        <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Emergency contact</div>
+                        <div className="text-[#100B13] dark:text-white font-medium mt-0.5">
+                          {activeEmp.emergency_contact || '—'}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  {!restricted && activeEmp.address && (
+                    <div className="text-xs pt-2 border-t border-[#29101F]/8 dark:border-[#F2C9D8]/10">
+                      <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Address</div>
+                      <div className="text-[#100B13] dark:text-white mt-0.5">{activeEmp.address}</div>
+                    </div>
+                  )}
+                  {restricted && (
+                    <p className="text-[11px] text-[#29101F]/55 dark:text-[#F2C9D8]/55 pt-2 border-t border-[#29101F]/8 dark:border-[#F2C9D8]/10">
+                      Private contact, attendance, leave, and salary details are restricted to the employee, HR/Admin, and Company Owner.
+                    </p>
+                  )}
+                </div>
+              ) : detailsLoading ? (
+                <p className="text-xs text-[#29101F]/60 dark:text-[#F2C9D8]/60 py-6 text-center">Loading employee history...</p>
+              ) : detailTab === 'attendance' ? (
+                <div className="max-h-72 overflow-y-auto divide-y divide-[#29101F]/8 dark:divide-[#F2C9D8]/10 text-xs">
+                  {(detailsData?.attendance || []).length === 0 ? (
+                    <p className="py-6 text-center text-[#29101F]/55 dark:text-[#F2C9D8]/55">No attendance records found yet.</p>
+                  ) : (
+                    detailsData!.attendance.map((rec) => (
+                      <div key={rec.id} className="py-2.5 flex items-center justify-between gap-3">
+                        <div>
+                          <div className="font-mono font-medium text-[#100B13] dark:text-white">{formatDate(rec.attendance_date)}</div>
+                          <div className="text-[11px] font-mono text-[#29101F]/55 dark:text-[#F2C9D8]/55">
+                            In {formatTime(rec.check_in, company?.timezone)} · Out {formatTime(rec.check_out, company?.timezone)} · {formatDuration(rec.work_minutes)}
+                          </div>
+                        </div>
+                        <StatusText status={rec.status} />
+                      </div>
+                    ))
+                  )}
+                </div>
+              ) : detailTab === 'leaves' ? (
+                <div className="space-y-4">
+                  {(detailsData?.leave_balances || []).length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                      {detailsData!.leave_balances.map((bal) => (
+                        <div key={bal.id} className="rounded-xl border border-[#29101F]/10 dark:border-[#F2C9D8]/12 p-2.5">
+                          <div className="text-[11px] text-[#29101F]/60 dark:text-[#F2C9D8]/60 truncate">{bal.leave_type_name}</div>
+                          <div className="font-mono font-semibold mt-0.5">
+                            {Math.max(0, Number(bal.allocated_days) - Number(bal.used_days))} / {bal.allocated_days} left
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="max-h-56 overflow-y-auto divide-y divide-[#29101F]/8 dark:divide-[#F2C9D8]/10 text-xs">
+                    {(detailsData?.leave_requests || []).length === 0 ? (
+                      <p className="py-6 text-center text-[#29101F]/55 dark:text-[#F2C9D8]/55">No leave requests recorded.</p>
+                    ) : (
+                      detailsData!.leave_requests.map((lr) => (
+                        <div key={lr.id} className="py-2.5 flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="font-medium text-[#100B13] dark:text-white">
+                              {lr.leave_type_name} · {lr.total_days} {Number(lr.total_days) === 1 ? 'day' : 'days'}
+                            </div>
+                            <div className="font-mono text-[11px] text-[#29101F]/55 dark:text-[#F2C9D8]/55">
+                              {formatDate(lr.start_date)} – {formatDate(lr.end_date)}
+                            </div>
+                            {lr.reason && <p className="text-[11px] text-[#29101F]/70 dark:text-[#F2C9D8]/70 mt-0.5">{lr.reason}</p>}
+                          </div>
+                          <StatusText status={lr.status} />
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="max-h-72 overflow-y-auto divide-y divide-[#29101F]/8 dark:divide-[#F2C9D8]/10 text-xs">
+                  {(detailsData?.salary_records || []).length === 0 ? (
+                    <p className="py-6 text-center text-[#29101F]/55 dark:text-[#F2C9D8]/55">No salary records recorded yet.</p>
+                  ) : (
+                    detailsData!.salary_records.map((sr) => (
+                      <div key={sr.id} className="py-2.5 flex items-center justify-between gap-3">
+                        <div>
+                          <div className="font-medium text-[#100B13] dark:text-white">{formatMonthYear(sr.pay_month, sr.pay_year)}</div>
+                          <div className="font-mono text-[11px] text-[#29101F]/55 dark:text-[#F2C9D8]/55">
+                            Gross {formatINR(sr.gross_salary)} · Deductions {formatINR(sr.deductions)}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-mono font-semibold text-[#100B13] dark:text-white">{formatINR(sr.net_salary)}</div>
+                          <StatusText status={sr.payment_status} />
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
-            <div className="grid grid-cols-2 gap-y-3 gap-x-6 text-xs">
-              <div>
-                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Email</div>
-                <div className="text-[#100B13] dark:text-white font-medium mt-0.5 break-all">
-                  {viewing.email || 'Pending verification'}
-                </div>
-              </div>
-              <div>
-                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Phone</div>
-                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{viewing.phone || '—'}</div>
-              </div>
-              <div>
-                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Department</div>
-                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{viewing.department_name || '—'}</div>
-              </div>
-              <div>
-                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Designation</div>
-                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{viewing.designation_title || '—'}</div>
-              </div>
-              <div>
-                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Location</div>
-                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{viewing.location_name || '—'}</div>
-              </div>
-              <div>
-                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Shift</div>
-                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{viewing.shift_name || 'Default / Unassigned'}</div>
-              </div>
-              <div>
-                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Reporting manager</div>
-                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">{viewing.manager_name || '—'}</div>
-              </div>
-              <div>
-                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Joining date</div>
-                <div className="font-mono text-[#100B13] dark:text-white font-medium mt-0.5">
-                  {formatDate(viewing.joining_date)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Employment type</div>
-                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">
-                  {employmentTypeLabel(viewing.employment_type)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Status</div>
-                <div className="mt-0.5"><StatusText status={viewing.employment_status} /></div>
-              </div>
-              <div className="col-span-2">
-                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Emergency contact</div>
-                <div className="text-[#100B13] dark:text-white font-medium mt-0.5">
-                  {viewing.emergency_contact || '—'}
-                </div>
-              </div>
-            </div>
-            {viewing.address && (
-              <div className="text-xs pt-2 border-t border-[#29101F]/8 dark:border-[#F2C9D8]/10">
-                <div className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">Address</div>
-                <div className="text-[#100B13] dark:text-white mt-0.5">{viewing.address}</div>
-              </div>
-            )}
-          </div>
-        )}
+          );
+        })()}
       </Dialog>
 
       <Dialog
@@ -987,31 +1237,38 @@ export function EmployeesPage() {
       >
         {issuedInvite && (() => {
           const expiresLabel = issuedInvite.expiresAt ? formatDate(issuedInvite.expiresAt) : null;
-          const whatsappUrl = issuedInvite.inviteUrl
+          const validInviteUrl = hasValidInviteTokenInUrl(issuedInvite.inviteUrl)
+            ? issuedInvite.inviteUrl.trim()
+            : null;
+          const whatsappUrl = validInviteUrl
             ? buildWhatsAppInviteShareUrl({
                 employeeName: issuedInvite.employeeName,
                 companyName: company?.name,
                 roleLabelText: roleLabel(issuedInvite.role),
-                inviteUrl: issuedInvite.inviteUrl,
+                inviteUrl: validInviteUrl,
                 expiresDate: expiresLabel,
               })
             : null;
 
           return (
             <div className="space-y-4 text-xs sm:text-sm">
-              <div className="rounded-xl border border-emerald-600/25 bg-emerald-500/8 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-800 dark:text-emerald-200">
-                <strong>Invitation link created successfully.</strong> Share this single-use link
-                with <strong>{issuedInvite.employeeName}</strong> using Copy Link or WhatsApp below.
-              </div>
+              {validInviteUrl ? (
+                <div className="rounded-xl border border-emerald-600/25 bg-emerald-500/8 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-800 dark:text-emerald-200">
+                  <strong>Invitation link created successfully.</strong> Share this single-use link
+                  with <strong>{issuedInvite.employeeName}</strong> using Copy Link or WhatsApp below.
+                </div>
+              ) : (
+                <ErrorBanner message="This invitation link is missing its security token. Close this dialog and generate a fresh invitation link." />
+              )}
 
-              {issuedInvite.inviteUrl && (
+              {validInviteUrl && (
                 <div className="space-y-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="issued-invite-url">Single-use invitation URL</Label>
                     <Input
                       id="issued-invite-url"
                       readOnly
-                      value={issuedInvite.inviteUrl}
+                      value={validInviteUrl}
                       className="font-mono text-xs"
                       onFocus={(e) => e.currentTarget.select()}
                     />
@@ -1086,13 +1343,44 @@ export function EmployeesPage() {
         open={Boolean(confirmDeactivate)}
         onClose={() => setConfirmDeactivate(null)}
         onConfirm={() => confirmDeactivate && void executeStatusChange(confirmDeactivate)}
-        title="Deactivate employee?"
-        description={
-          confirmDeactivate
-            ? `${confirmDeactivate.full_name} (${confirmDeactivate.employee_code}) will be marked inactive and removed from active daily counts. You can reactivate this record anytime.`
-            : ''
-        }
+        title="Deactivate employee account?"
+        description="This marks the employee inactive immediately and blocks workspace sign-in while preserving all historical records."
+        recordName={confirmDeactivate ? `${confirmDeactivate.full_name} (${confirmDeactivate.employee_code})` : undefined}
+        consequences={[
+          'Employee can no longer sign in until reactivated.',
+          'Attendance, leave, salary, and audit history remain intact.',
+          'You can reactivate this account at any time.',
+        ]}
         confirmLabel="Deactivate"
+        destructive={false}
+        busy={statusBusy}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmArchive)}
+        onClose={() => {
+          setConfirmArchive(null);
+          setArchiveReason('');
+        }}
+        onConfirm={() => confirmArchive && void executeArchive(confirmArchive)}
+        title="Archive employee account?"
+        description="PEOPLORA uses safe archiving instead of hard deletion so attendance, leave, payroll, and audit history are never silently lost."
+        recordName={confirmArchive ? `${confirmArchive.full_name} (${confirmArchive.employee_code})` : undefined}
+        consequences={[
+          'Account status is set to inactive and workspace sign-in is disabled.',
+          'Any pending or unverified invitation links for this employee are revoked.',
+          'Attendance, leave requests, salary slips, and audit logs are preserved permanently.',
+          'This action is recorded in the workspace audit log.',
+        ]}
+        requireTypedText={confirmArchive?.employee_code}
+        requireTypedLabel={
+          confirmArchive ? (
+            <>
+              Type employee ID <span className="font-mono font-semibold text-slate-900">{confirmArchive.employee_code}</span> to confirm archiving
+            </>
+          ) : undefined
+        }
+        confirmLabel="Archive employee"
         busy={statusBusy}
       />
     </div>

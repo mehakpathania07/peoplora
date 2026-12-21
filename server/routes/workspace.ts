@@ -267,6 +267,92 @@ router.patch(
   })
 );
 
+// Dependency inspection before deleting org catalog records
+router.get(
+  '/workspace/:resource/:id/dependencies',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('company_owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company } = req.auth!;
+    const companyId = company!.id;
+    const { resource, id } = req.params;
+
+    if (resource === 'departments') {
+      const [empRes, desRes, jobRes] = await Promise.all([
+        supabase
+          .from('employees')
+          .select('id', { count: 'exact', head: true })
+          .eq('company_id', companyId)
+          .eq('department_id', id),
+        supabase
+          .from('designations')
+          .select('id', { count: 'exact', head: true })
+          .eq('company_id', companyId)
+          .eq('department_id', id),
+        supabase
+          .from('job_openings')
+          .select('id', { count: 'exact', head: true })
+          .eq('company_id', companyId)
+          .eq('department_id', id),
+      ]);
+      const counts = {
+        employees: empRes.count || 0,
+        designations: desRes.count || 0,
+        job_openings: jobRes.count || 0,
+      };
+      const total = counts.employees + counts.designations + counts.job_openings;
+      res.json({ resource, id, counts, total });
+      return;
+    }
+
+    if (resource === 'designations') {
+      const empRes = await supabase
+        .from('employees')
+        .select('id', { count: 'exact', head: true })
+        .eq('company_id', companyId)
+        .eq('designation_id', id);
+      const counts = { employees: empRes.count || 0 };
+      res.json({ resource, id, counts, total: counts.employees });
+      return;
+    }
+
+    if (resource === 'locations') {
+      const [empRes, jobRes] = await Promise.all([
+        supabase
+          .from('employees')
+          .select('id', { count: 'exact', head: true })
+          .eq('company_id', companyId)
+          .eq('location_id', id),
+        supabase
+          .from('job_openings')
+          .select('id', { count: 'exact', head: true })
+          .eq('company_id', companyId)
+          .eq('location_id', id),
+      ]);
+      const counts = {
+        employees: empRes.count || 0,
+        job_openings: jobRes.count || 0,
+      };
+      res.json({ resource, id, counts, total: counts.employees + counts.job_openings });
+      return;
+    }
+
+    if (resource === 'shifts') {
+      const empRes = await supabase
+        .from('employees')
+        .select('id', { count: 'exact', head: true })
+        .eq('company_id', companyId)
+        .eq('shift_id', id);
+      const counts = { employees: empRes.count || 0 };
+      res.json({ resource, id, counts, total: counts.employees });
+      return;
+    }
+
+    throw new ApiError(400, 'Unsupported catalog resource.', 'INVALID_RESOURCE');
+  })
+);
+
 // Departments CRUD
 router.post(
   '/workspace/departments',
@@ -274,7 +360,7 @@ router.post(
   requireWorkspaceMember,
   requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
+    const { supabase, company, employee } = req.auth!;
     const body = z
       .object({
         name: z.string().trim().min(2).max(100),
@@ -289,7 +375,54 @@ router.post(
       .single();
 
     if (error) throw mapDatabaseError(error, 'Failed to create department.');
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'department.created',
+      entity_type: 'department',
+      entity_id: data.id,
+      summary: `Created department "${data.name}"`,
+    });
     res.status(201).json({ department: data });
+  })
+);
+
+router.patch(
+  '/workspace/departments/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('company_owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee } = req.auth!;
+    const body = z
+      .object({
+        name: z.string().trim().min(2).max(100).optional(),
+        description: z.string().trim().max(300).optional(),
+      })
+      .parse(req.body);
+
+    const { data, error } = await supabase
+      .from('departments')
+      .update(body)
+      .eq('id', req.params.id)
+      .eq('company_id', company!.id)
+      .select('*')
+      .maybeSingle();
+
+    if (error) throw mapDatabaseError(error, 'Failed to update department.');
+    if (!data) throw new ApiError(404, 'Department not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'department.updated',
+      entity_type: 'department',
+      entity_id: data.id,
+      summary: `Updated department "${data.name}"`,
+    });
+    res.json({ department: data });
   })
 );
 
@@ -299,13 +432,26 @@ router.delete(
   requireWorkspaceMember,
   requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
-    const { error } = await supabase
+    const { supabase, company, employee } = req.auth!;
+    const { data: deleted, error } = await supabase
       .from('departments')
       .delete()
       .eq('id', req.params.id)
-      .eq('company_id', company!.id);
+      .eq('company_id', company!.id)
+      .select('id, name')
+      .maybeSingle();
     if (error) throw mapDatabaseError(error, 'Failed to delete department.');
+    if (!deleted) throw new ApiError(404, 'Department not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'department.deleted',
+      entity_type: 'department',
+      entity_id: deleted.id,
+      summary: `Deleted department "${deleted.name}" (linked records preserved without department assignment)`,
+    });
     res.json({ ok: true });
   })
 );
@@ -317,7 +463,7 @@ router.post(
   requireWorkspaceMember,
   requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
+    const { supabase, company, employee } = req.auth!;
     const body = z
       .object({
         title: z.string().trim().min(2).max(100),
@@ -349,7 +495,71 @@ router.post(
       .single();
 
     if (error) throw mapDatabaseError(error, 'Failed to create designation.');
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'designation.created',
+      entity_type: 'designation',
+      entity_id: data.id,
+      summary: `Created designation "${data.title}"`,
+    });
     res.status(201).json({ designation: data });
+  })
+);
+
+router.patch(
+  '/workspace/designations/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('company_owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee } = req.auth!;
+    const body = z
+      .object({
+        title: z.string().trim().min(2).max(100).optional(),
+        department_id: z.string().trim().nullable().optional(),
+      })
+      .parse(req.body);
+
+    if (body.department_id) {
+      const { data: dept } = await supabase
+        .from('departments')
+        .select('id')
+        .eq('company_id', company!.id)
+        .eq('id', body.department_id)
+        .maybeSingle();
+      if (!dept) {
+        throw new ApiError(400, 'Selected department does not belong to this workspace.', 'INVALID_REFERENCE');
+      }
+    }
+
+    const updateData = {
+      ...(body.title !== undefined ? { title: body.title } : {}),
+      ...(body.department_id !== undefined ? { department_id: body.department_id || null } : {}),
+    };
+
+    const { data, error } = await supabase
+      .from('designations')
+      .update(updateData)
+      .eq('id', req.params.id)
+      .eq('company_id', company!.id)
+      .select('*')
+      .maybeSingle();
+
+    if (error) throw mapDatabaseError(error, 'Failed to update designation.');
+    if (!data) throw new ApiError(404, 'Designation not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'designation.updated',
+      entity_type: 'designation',
+      entity_id: data.id,
+      summary: `Updated designation "${data.title}"`,
+    });
+    res.json({ designation: data });
   })
 );
 
@@ -359,13 +569,26 @@ router.delete(
   requireWorkspaceMember,
   requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
-    const { error } = await supabase
+    const { supabase, company, employee } = req.auth!;
+    const { data: deleted, error } = await supabase
       .from('designations')
       .delete()
       .eq('id', req.params.id)
-      .eq('company_id', company!.id);
+      .eq('company_id', company!.id)
+      .select('id, title')
+      .maybeSingle();
     if (error) throw mapDatabaseError(error, 'Failed to delete designation.');
+    if (!deleted) throw new ApiError(404, 'Designation not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'designation.deleted',
+      entity_type: 'designation',
+      entity_id: deleted.id,
+      summary: `Deleted designation "${deleted.title}" (linked employees preserved)`,
+    });
     res.json({ ok: true });
   })
 );
@@ -377,7 +600,7 @@ router.post(
   requireWorkspaceMember,
   requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
+    const { supabase, company, employee } = req.auth!;
     const body = z
       .object({
         name: z.string().trim().min(2).max(100),
@@ -399,7 +622,57 @@ router.post(
       .single();
 
     if (error) throw mapDatabaseError(error, 'Failed to create location.');
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'location.created',
+      entity_type: 'location',
+      entity_id: data.id,
+      summary: `Created location "${data.name}"`,
+    });
     res.status(201).json({ location: data });
+  })
+);
+
+router.patch(
+  '/workspace/locations/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('company_owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee } = req.auth!;
+    const body = z
+      .object({
+        name: z.string().trim().min(2).max(100).optional(),
+        city: z.string().trim().max(80).optional(),
+        state: z.string().trim().max(80).optional(),
+        country: z.string().trim().max(80).optional(),
+        is_headquarters: z.boolean().optional(),
+      })
+      .parse(req.body);
+
+    const { data, error } = await supabase
+      .from('locations')
+      .update(body)
+      .eq('id', req.params.id)
+      .eq('company_id', company!.id)
+      .select('*')
+      .maybeSingle();
+
+    if (error) throw mapDatabaseError(error, 'Failed to update location.');
+    if (!data) throw new ApiError(404, 'Location not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'location.updated',
+      entity_type: 'location',
+      entity_id: data.id,
+      summary: `Updated location "${data.name}"`,
+    });
+    res.json({ location: data });
   })
 );
 
@@ -409,13 +682,26 @@ router.delete(
   requireWorkspaceMember,
   requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
-    const { error } = await supabase
+    const { supabase, company, employee } = req.auth!;
+    const { data: deleted, error } = await supabase
       .from('locations')
       .delete()
       .eq('id', req.params.id)
-      .eq('company_id', company!.id);
+      .eq('company_id', company!.id)
+      .select('id, name')
+      .maybeSingle();
     if (error) throw mapDatabaseError(error, 'Failed to delete location.');
+    if (!deleted) throw new ApiError(404, 'Location not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'location.deleted',
+      entity_type: 'location',
+      entity_id: deleted.id,
+      summary: `Deleted location "${deleted.name}" (linked records preserved)`,
+    });
     res.json({ ok: true });
   })
 );
@@ -427,7 +713,7 @@ router.post(
   requireWorkspaceMember,
   requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
+    const { supabase, company, employee } = req.auth!;
     const body = z
       .object({
         name: z.string().trim().min(2).max(100),
@@ -453,7 +739,57 @@ router.post(
       .single();
 
     if (error) throw mapDatabaseError(error, 'Failed to create shift.');
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'shift.created',
+      entity_type: 'shift',
+      entity_id: data.id,
+      summary: `Created shift "${data.name}"`,
+    });
     res.status(201).json({ shift: data });
+  })
+);
+
+router.patch(
+  '/workspace/shifts/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('company_owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee } = req.auth!;
+    const body = z
+      .object({
+        name: z.string().trim().min(2).max(100).optional(),
+        start_time: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/).optional(),
+        end_time: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/).optional(),
+        grace_minutes: z.coerce.number().int().min(0).max(180).optional(),
+        is_default: z.boolean().optional(),
+      })
+      .parse(req.body);
+
+    const { data, error } = await supabase
+      .from('shifts')
+      .update(body)
+      .eq('id', req.params.id)
+      .eq('company_id', company!.id)
+      .select('*')
+      .maybeSingle();
+
+    if (error) throw mapDatabaseError(error, 'Failed to update shift.');
+    if (!data) throw new ApiError(404, 'Shift not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'shift.updated',
+      entity_type: 'shift',
+      entity_id: data.id,
+      summary: `Updated shift "${data.name}"`,
+    });
+    res.json({ shift: data });
   })
 );
 
@@ -463,13 +799,26 @@ router.delete(
   requireWorkspaceMember,
   requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
-    const { error } = await supabase
+    const { supabase, company, employee } = req.auth!;
+    const { data: deleted, error } = await supabase
       .from('shifts')
       .delete()
       .eq('id', req.params.id)
-      .eq('company_id', company!.id);
+      .eq('company_id', company!.id)
+      .select('id, name')
+      .maybeSingle();
     if (error) throw mapDatabaseError(error, 'Failed to delete shift.');
+    if (!deleted) throw new ApiError(404, 'Shift not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'shift.deleted',
+      entity_type: 'shift',
+      entity_id: deleted.id,
+      summary: `Deleted shift "${deleted.name}" (linked employees preserved)`,
+    });
     res.json({ ok: true });
   })
 );
@@ -506,7 +855,7 @@ router.post(
   requireWorkspaceMember,
   requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
+    const { supabase, company, employee } = req.auth!;
     const body = z
       .object({
         name: z.string().trim().min(2).max(120),
@@ -523,7 +872,56 @@ router.post(
       .single();
 
     if (error) throw mapDatabaseError(error, 'Failed to add holiday.');
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'holiday.created',
+      entity_type: 'holiday',
+      entity_id: data.id,
+      summary: `Added holiday "${data.name}" (${data.holiday_date})`,
+    });
     res.status(201).json({ holiday: data });
+  })
+);
+
+router.patch(
+  '/workspace/holidays/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('company_owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee } = req.auth!;
+    const body = z
+      .object({
+        name: z.string().trim().min(2).max(120).optional(),
+        holiday_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        holiday_type: z.enum(['public', 'optional', 'company']).optional(),
+        description: z.string().trim().max(300).optional(),
+      })
+      .parse(req.body);
+
+    const { data, error } = await supabase
+      .from('holidays')
+      .update(body)
+      .eq('id', req.params.id)
+      .eq('company_id', company!.id)
+      .select('*')
+      .maybeSingle();
+
+    if (error) throw mapDatabaseError(error, 'Failed to update holiday.');
+    if (!data) throw new ApiError(404, 'Holiday not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'holiday.updated',
+      entity_type: 'holiday',
+      entity_id: data.id,
+      summary: `Updated holiday "${data.name}" (${data.holiday_date})`,
+    });
+    res.json({ holiday: data });
   })
 );
 
@@ -533,13 +931,26 @@ router.delete(
   requireWorkspaceMember,
   requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
-    const { error } = await supabase
+    const { supabase, company, employee } = req.auth!;
+    const { data: deleted, error } = await supabase
       .from('holidays')
       .delete()
       .eq('id', req.params.id)
-      .eq('company_id', company!.id);
+      .eq('company_id', company!.id)
+      .select('id, name, holiday_date')
+      .maybeSingle();
     if (error) throw mapDatabaseError(error, 'Failed to delete holiday.');
+    if (!deleted) throw new ApiError(404, 'Holiday not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'holiday.deleted',
+      entity_type: 'holiday',
+      entity_id: deleted.id,
+      summary: `Deleted holiday "${deleted.name}" (${deleted.holiday_date})`,
+    });
     res.json({ ok: true });
   })
 );
@@ -596,6 +1007,15 @@ router.post(
       .single();
 
     if (error) throw mapDatabaseError(error, 'Failed to publish announcement.');
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'announcement.created',
+      entity_type: 'announcement',
+      entity_id: data.id,
+      summary: `Published announcement "${data.title}"`,
+    });
     res.status(201).json({ announcement: data });
   })
 );
@@ -606,7 +1026,7 @@ router.patch(
   requireWorkspaceMember,
   requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
+    const { supabase, company, employee } = req.auth!;
     const body = z
       .object({
         title: z.string().trim().min(2).max(160).optional(),
@@ -621,9 +1041,20 @@ router.patch(
       .eq('id', req.params.id)
       .eq('company_id', company!.id)
       .select('*')
-      .single();
+      .maybeSingle();
 
     if (error) throw mapDatabaseError(error, 'Failed to update announcement.');
+    if (!data) throw new ApiError(404, 'Announcement not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'announcement.updated',
+      entity_type: 'announcement',
+      entity_id: data.id,
+      summary: `Updated announcement "${data.title}"`,
+    });
     res.json({ announcement: data });
   })
 );
@@ -634,13 +1065,26 @@ router.delete(
   requireWorkspaceMember,
   requireRole('company_owner', 'hr_admin'),
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
-    const { error } = await supabase
+    const { supabase, company, employee } = req.auth!;
+    const { data: deleted, error } = await supabase
       .from('announcements')
       .delete()
       .eq('id', req.params.id)
-      .eq('company_id', company!.id);
+      .eq('company_id', company!.id)
+      .select('id, title')
+      .maybeSingle();
     if (error) throw mapDatabaseError(error, 'Failed to delete announcement.');
+    if (!deleted) throw new ApiError(404, 'Announcement not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'announcement.deleted',
+      entity_type: 'announcement',
+      entity_id: deleted.id,
+      summary: `Deleted announcement "${deleted.title}"`,
+    });
     res.json({ ok: true });
   })
 );

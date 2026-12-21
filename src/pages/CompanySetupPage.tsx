@@ -12,6 +12,8 @@ import {
   Clock,
   ClipboardCheck,
   ShieldCheck,
+  Eye,
+  Pencil,
 } from 'lucide-react';
 import type {
   AuditLogItem,
@@ -25,9 +27,11 @@ import type {
 import { useAuth } from '../hooks/useAuth.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { formatDate, getErrorMessage } from '../lib/utils.ts';
+import { ActionMenu } from '../components/ui/action-menu.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
-import { Input, Label, Select } from '../components/ui/input.tsx';
+import { Dialog } from '../components/ui/dialog.tsx';
+import { Input, Label, Select, Textarea } from '../components/ui/input.tsx';
 import { ErrorBanner } from '../components/ui/feedback.tsx';
 import { ConfirmDialog } from '../components/ui/confirm-dialog.tsx';
 import { useToast } from '../components/ui/toast.tsx';
@@ -95,7 +99,16 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
   const [newHolType, setNewHolType] = React.useState<'public' | 'optional' | 'company'>('public');
 
   const [pendingDelete, setPendingDelete] = React.useState<PendingDelete | null>(null);
+  const [deleteDeps, setDeleteDeps] = React.useState<string[]>([]);
   const [deleting, setDeleting] = React.useState(false);
+
+  const [viewingItem, setViewingItem] = React.useState<{ title: string; subtitle?: string; rows: Array<{ label: string; value: string }> } | null>(null);
+  const [editDept, setEditDept] = React.useState<{ id: string; name: string; description: string } | null>(null);
+  const [editLoc, setEditLoc] = React.useState<{ id: string; name: string; city: string; state: string; country: string; is_headquarters: boolean } | null>(null);
+  const [editDesig, setEditDesig] = React.useState<{ id: string; title: string; department_id: string } | null>(null);
+  const [editShift, setEditShift] = React.useState<{ id: string; name: string; start_time: string; end_time: string; grace_minutes: string; is_default: boolean } | null>(null);
+  const [editHol, setEditHol] = React.useState<{ id: string; name: string; holiday_date: string; holiday_type: 'public' | 'optional' | 'company'; description: string } | null>(null);
+  const [savingEdit, setSavingEdit] = React.useState(false);
 
   const load = React.useCallback(async () => {
     setError('');
@@ -284,6 +297,29 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
     }
   };
 
+  const requestDelete = async (target: PendingDelete) => {
+    setDeleteDeps([]);
+    setPendingDelete(target);
+    if (target.resource === 'holidays') return;
+    try {
+      const res = await apiFetch<{ counts: Record<string, number>; total: number }>(
+        `/api/workspace/${target.resource}/${target.id}/dependencies`
+      );
+      const lines: string[] = [];
+      for (const [key, count] of Object.entries(res.counts || {})) {
+        if (count > 0) {
+          lines.push(`${count} linked ${key.replace('_', ' ')} record${count === 1 ? '' : 's'} will remain intact without this assignment.`);
+        }
+      }
+      if (lines.length === 0) {
+        lines.push('No employees, designations, or job openings currently reference this item.');
+      }
+      setDeleteDeps(lines);
+    } catch {
+      setDeleteDeps(['Linked employee and HR history records will be preserved safely.']);
+    }
+  };
+
   const confirmDelete = async () => {
     if (!pendingDelete) return;
     setDeleting(true);
@@ -298,6 +334,121 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
       showError(getErrorMessage(err));
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleSaveEditDept = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editDept) return;
+    setSavingEdit(true);
+    try {
+      await apiFetch(`/api/workspace/departments/${editDept.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name: editDept.name.trim(), description: editDept.description.trim() }),
+      });
+      showSuccess('Department updated.');
+      setEditDept(null);
+      await load();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleSaveEditLoc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editLoc) return;
+    setSavingEdit(true);
+    try {
+      await apiFetch(`/api/workspace/locations/${editLoc.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editLoc.name.trim(),
+          city: editLoc.city.trim(),
+          state: editLoc.state.trim(),
+          country: editLoc.country.trim(),
+          is_headquarters: editLoc.is_headquarters,
+        }),
+      });
+      showSuccess('Location updated.');
+      setEditLoc(null);
+      await load();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleSaveEditDesig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editDesig) return;
+    setSavingEdit(true);
+    try {
+      await apiFetch(`/api/workspace/designations/${editDesig.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: editDesig.title.trim(),
+          department_id: editDesig.department_id || null,
+        }),
+      });
+      showSuccess('Designation updated.');
+      setEditDesig(null);
+      await load();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleSaveEditShift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editShift) return;
+    setSavingEdit(true);
+    try {
+      await apiFetch(`/api/workspace/shifts/${editShift.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editShift.name.trim(),
+          start_time: editShift.start_time,
+          end_time: editShift.end_time,
+          grace_minutes: Number(editShift.grace_minutes) || 0,
+          is_default: editShift.is_default,
+        }),
+      });
+      showSuccess('Shift updated.');
+      setEditShift(null);
+      await load();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleSaveEditHol = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editHol) return;
+    setSavingEdit(true);
+    try {
+      await apiFetch(`/api/workspace/holidays/${editHol.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editHol.name.trim(),
+          holiday_date: editHol.holiday_date,
+          holiday_type: editHol.holiday_type,
+          description: editHol.description.trim(),
+        }),
+      });
+      showSuccess('Holiday updated.');
+      setEditHol(null);
+      await load();
+    } catch (err) {
+      showError(getErrorMessage(err));
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -472,11 +623,46 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
                   <p className="text-xs text-[#29101F]/55 dark:text-[#F2C9D8]/55 py-4">No departments added yet.</p>
                 ) : (
                   departments.map((d) => (
-                    <div key={d.id} className="py-2.5 flex items-center justify-between text-sm">
-                      <span>{d.name}</span>
-                      <button type="button" onClick={() => setPendingDelete({ resource: 'departments', id: d.id, label: d.name })} className="text-[#29101F]/45 hover:text-rose-600 p-1 cursor-pointer" aria-label={`Delete ${d.name}`}>
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                    <div key={d.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
+                      <div className="min-w-0">
+                        <div className="font-medium truncate">{d.name}</div>
+                        {d.description && (
+                          <div className="text-xs text-[#29101F]/55 dark:text-[#F2C9D8]/55 truncate">{d.description}</div>
+                        )}
+                      </div>
+                      <ActionMenu
+                        label={`Actions for ${d.name}`}
+                        items={[
+                          {
+                            id: 'view',
+                            label: 'View details',
+                            icon: Eye,
+                            onSelect: () =>
+                              setViewingItem({
+                                title: d.name,
+                                subtitle: 'Department',
+                                rows: [
+                                  { label: 'Name', value: d.name },
+                                  { label: 'Description', value: d.description || '—' },
+                                ],
+                              }),
+                          },
+                          {
+                            id: 'edit',
+                            label: 'Edit department',
+                            icon: Pencil,
+                            onSelect: () => setEditDept({ id: d.id, name: d.name, description: d.description || '' }),
+                          },
+                          {
+                            id: 'delete',
+                            label: 'Delete',
+                            icon: Trash2,
+                            variant: 'danger',
+                            dividerBefore: true,
+                            onSelect: () => void requestDelete({ resource: 'departments', id: d.id, label: d.name }),
+                          },
+                        ]}
+                      />
                     </div>
                   ))
                 )}
@@ -496,11 +682,59 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
                   <p className="text-xs text-[#29101F]/55 dark:text-[#F2C9D8]/55 py-4">No locations added yet.</p>
                 ) : (
                   locations.map((l) => (
-                    <div key={l.id} className="py-2.5 flex items-center justify-between text-sm">
-                      <span>{l.name}{l.city ? ` · ${l.city}` : ''}</span>
-                      <button type="button" onClick={() => setPendingDelete({ resource: 'locations', id: l.id, label: l.name })} className="text-[#29101F]/45 hover:text-rose-600 p-1 cursor-pointer" aria-label={`Delete ${l.name}`}>
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                    <div key={l.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
+                      <div className="min-w-0">
+                        <span className="font-medium">{l.name}</span>
+                        <span className="text-xs text-[#29101F]/60 dark:text-[#F2C9D8]/60">
+                          {l.city ? ` · ${l.city}` : ''}
+                          {l.state ? `, ${l.state}` : ''}
+                          {l.is_headquarters ? ' · HQ' : ''}
+                        </span>
+                      </div>
+                      <ActionMenu
+                        label={`Actions for ${l.name}`}
+                        items={[
+                          {
+                            id: 'view',
+                            label: 'View details',
+                            icon: Eye,
+                            onSelect: () =>
+                              setViewingItem({
+                                title: l.name,
+                                subtitle: l.is_headquarters ? 'Headquarters Location' : 'Office Location',
+                                rows: [
+                                  { label: 'Name', value: l.name },
+                                  { label: 'City', value: l.city || '—' },
+                                  { label: 'State', value: l.state || '—' },
+                                  { label: 'Country', value: l.country || '—' },
+                                  { label: 'Headquarters', value: l.is_headquarters ? 'Yes' : 'No' },
+                                ],
+                              }),
+                          },
+                          {
+                            id: 'edit',
+                            label: 'Edit location',
+                            icon: Pencil,
+                            onSelect: () =>
+                              setEditLoc({
+                                id: l.id,
+                                name: l.name,
+                                city: l.city || '',
+                                state: l.state || '',
+                                country: l.country || 'India',
+                                is_headquarters: Boolean(l.is_headquarters),
+                              }),
+                          },
+                          {
+                            id: 'delete',
+                            label: 'Delete',
+                            icon: Trash2,
+                            variant: 'danger',
+                            dividerBefore: true,
+                            onSelect: () => void requestDelete({ resource: 'locations', id: l.id, label: l.name }),
+                          },
+                        ]}
+                      />
                     </div>
                   ))
                 )}
@@ -518,14 +752,51 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
                 {designations.length === 0 ? (
                   <p className="text-xs text-[#29101F]/55 dark:text-[#F2C9D8]/55 py-4">No designations added yet.</p>
                 ) : (
-                  designations.map((d) => (
-                    <div key={d.id} className="py-2.5 flex items-center justify-between text-sm">
-                      <span>{d.title}</span>
-                      <button type="button" onClick={() => setPendingDelete({ resource: 'designations', id: d.id, label: d.title })} className="text-[#29101F]/45 hover:text-rose-600 p-1 cursor-pointer" aria-label={`Delete ${d.title}`}>
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ))
+                  designations.map((d) => {
+                    const deptName = departments.find((dept) => dept.id === d.department_id)?.name || 'Unassigned';
+                    return (
+                      <div key={d.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
+                        <div className="min-w-0">
+                          <div className="font-medium truncate">{d.title}</div>
+                          <div className="text-xs text-[#29101F]/55 dark:text-[#F2C9D8]/55">{deptName}</div>
+                        </div>
+                        <ActionMenu
+                          label={`Actions for ${d.title}`}
+                          items={[
+                            {
+                              id: 'view',
+                              label: 'View details',
+                              icon: Eye,
+                              onSelect: () =>
+                                setViewingItem({
+                                  title: d.title,
+                                  subtitle: 'Designation',
+                                  rows: [
+                                    { label: 'Title', value: d.title },
+                                    { label: 'Department', value: deptName },
+                                  ],
+                                }),
+                            },
+                            {
+                              id: 'edit',
+                              label: 'Edit designation',
+                              icon: Pencil,
+                              onSelect: () =>
+                                setEditDesig({ id: d.id, title: d.title, department_id: d.department_id || '' }),
+                            },
+                            {
+                              id: 'delete',
+                              label: 'Delete',
+                              icon: Trash2,
+                              variant: 'danger',
+                              dividerBefore: true,
+                              onSelect: () => void requestDelete({ resource: 'designations', id: d.id, label: d.title }),
+                            },
+                          ]}
+                        />
+                      </div>
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -545,16 +816,56 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
                   <p className="text-xs text-[#29101F]/55 dark:text-[#F2C9D8]/55 py-4">No shifts configured yet.</p>
                 ) : (
                   shifts.map((sh) => (
-                    <div key={sh.id} className="py-2.5 flex items-center justify-between text-sm">
-                      <div>
+                    <div key={sh.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
+                      <div className="min-w-0">
                         <span className="font-medium">{sh.name}</span>
                         <span className="ml-2 text-xs font-mono text-[#29101F]/60 dark:text-[#F2C9D8]/60">
                           {sh.start_time.slice(0, 5)} – {sh.end_time.slice(0, 5)} · {sh.grace_minutes}m grace
+                          {sh.is_default ? ' · Default' : ''}
                         </span>
                       </div>
-                      <button type="button" onClick={() => setPendingDelete({ resource: 'shifts', id: sh.id, label: sh.name })} className="text-[#29101F]/45 hover:text-rose-600 p-1 cursor-pointer" aria-label={`Delete ${sh.name}`}>
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      <ActionMenu
+                        label={`Actions for ${sh.name}`}
+                        items={[
+                          {
+                            id: 'view',
+                            label: 'View details',
+                            icon: Eye,
+                            onSelect: () =>
+                              setViewingItem({
+                                title: sh.name,
+                                subtitle: 'Work Shift',
+                                rows: [
+                                  { label: 'Timing', value: `${sh.start_time.slice(0, 5)} – ${sh.end_time.slice(0, 5)}` },
+                                  { label: 'Grace minutes', value: `${sh.grace_minutes} min` },
+                                  { label: 'Default shift', value: sh.is_default ? 'Yes' : 'No' },
+                                ],
+                              }),
+                          },
+                          {
+                            id: 'edit',
+                            label: 'Edit shift',
+                            icon: Pencil,
+                            onSelect: () =>
+                              setEditShift({
+                                id: sh.id,
+                                name: sh.name,
+                                start_time: sh.start_time.slice(0, 5),
+                                end_time: sh.end_time.slice(0, 5),
+                                grace_minutes: String(sh.grace_minutes),
+                                is_default: Boolean(sh.is_default),
+                              }),
+                          },
+                          {
+                            id: 'delete',
+                            label: 'Delete',
+                            icon: Trash2,
+                            variant: 'danger',
+                            dividerBefore: true,
+                            onSelect: () => void requestDelete({ resource: 'shifts', id: sh.id, label: sh.name }),
+                          },
+                        ]}
+                      />
                     </div>
                   ))
                 )}
@@ -598,12 +909,54 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
                 <div className="divide-y divide-[#29101F]/8 dark:divide-[#F2C9D8]/10">
                   {holidays.map((h) => (
                     <div key={h.id} className="py-2 flex items-center justify-between text-xs gap-2">
-                      <span className="font-medium">{h.name}</span>
-                      <div className="flex items-center gap-3">
+                      <div className="min-w-0">
+                        <span className="font-medium">{h.name}</span>
+                        <span className="ml-2 capitalize text-[#29101F]/55 dark:text-[#F2C9D8]/55">{h.holiday_type}</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
                         <span className="font-mono text-[#29101F]/60 dark:text-[#F2C9D8]/60">{formatDate(h.holiday_date)}</span>
-                        <button type="button" onClick={() => setPendingDelete({ resource: 'holidays', id: h.id, label: h.name })} className="text-[#29101F]/40 hover:text-rose-600 cursor-pointer">
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <ActionMenu
+                          size="sm"
+                          label={`Actions for ${h.name}`}
+                          items={[
+                            {
+                              id: 'view',
+                              label: 'View details',
+                              icon: Eye,
+                              onSelect: () =>
+                                setViewingItem({
+                                  title: h.name,
+                                  subtitle: 'Holiday',
+                                  rows: [
+                                    { label: 'Date', value: formatDate(h.holiday_date) },
+                                    { label: 'Type', value: h.holiday_type },
+                                    { label: 'Description', value: h.description || '—' },
+                                  ],
+                                }),
+                            },
+                            {
+                              id: 'edit',
+                              label: 'Edit holiday',
+                              icon: Pencil,
+                              onSelect: () =>
+                                setEditHol({
+                                  id: h.id,
+                                  name: h.name,
+                                  holiday_date: h.holiday_date,
+                                  holiday_type: h.holiday_type,
+                                  description: h.description || '',
+                                }),
+                            },
+                            {
+                              id: 'delete',
+                              label: 'Delete',
+                              icon: Trash2,
+                              variant: 'danger',
+                              dividerBefore: true,
+                              onSelect: () => void requestDelete({ resource: 'holidays', id: h.id, label: h.name }),
+                            },
+                          ]}
+                        />
                       </div>
                     </div>
                   ))}
@@ -708,14 +1061,193 @@ export function CompanySetupPage({ onFinish }: { onFinish?: () => void }) {
         </Card>
       )}
 
+      {/* Generic Catalog Details Dialog */}
+      <Dialog
+        open={Boolean(viewingItem)}
+        onClose={() => setViewingItem(null)}
+        size="sm"
+        title={viewingItem?.title || 'Details'}
+        description={viewingItem?.subtitle}
+      >
+        {viewingItem && (
+          <div className="space-y-2.5 text-xs">
+            {viewingItem.rows.map((row) => (
+              <div key={row.label} className="flex items-start justify-between gap-4 py-1.5 border-b border-[#29101F]/8 dark:border-[#F2C9D8]/10 last:border-b-0">
+                <span className="text-[#29101F]/55 dark:text-[#F2C9D8]/55">{row.label}</span>
+                <span className="font-medium text-right text-[#100B13] dark:text-white capitalize">{row.value}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Dialog>
+
+      {/* Edit Department Dialog */}
+      <Dialog open={Boolean(editDept)} onClose={() => setEditDept(null)} size="sm" title="Edit department">
+        {editDept && (
+          <form onSubmit={handleSaveEditDept} className="space-y-4">
+            <div>
+              <Label htmlFor="edit-dept-name">Department name</Label>
+              <Input id="edit-dept-name" required value={editDept.name} onChange={(e) => setEditDept({ ...editDept, name: e.target.value })} />
+            </div>
+            <div>
+              <Label htmlFor="edit-dept-desc">Description (optional)</Label>
+              <Textarea id="edit-dept-desc" className="min-h-[72px]" value={editDept.description} onChange={(e) => setEditDept({ ...editDept, description: e.target.value })} />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setEditDept(null)}>Cancel</Button>
+              <Button type="submit" disabled={savingEdit}>{savingEdit ? 'Saving...' : 'Save changes'}</Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+
+      {/* Edit Location Dialog */}
+      <Dialog open={Boolean(editLoc)} onClose={() => setEditLoc(null)} size="sm" title="Edit location">
+        {editLoc && (
+          <form onSubmit={handleSaveEditLoc} className="space-y-4">
+            <div>
+              <Label htmlFor="edit-loc-name">Office name</Label>
+              <Input id="edit-loc-name" required value={editLoc.name} onChange={(e) => setEditLoc({ ...editLoc, name: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label htmlFor="edit-loc-city">City</Label>
+                <Input id="edit-loc-city" value={editLoc.city} onChange={(e) => setEditLoc({ ...editLoc, city: e.target.value })} />
+              </div>
+              <div>
+                <Label htmlFor="edit-loc-state">State</Label>
+                <Input id="edit-loc-state" value={editLoc.state} onChange={(e) => setEditLoc({ ...editLoc, state: e.target.value })} />
+              </div>
+            </div>
+            <div>
+              <Label htmlFor="edit-loc-country">Country</Label>
+              <Input id="edit-loc-country" value={editLoc.country} onChange={(e) => setEditLoc({ ...editLoc, country: e.target.value })} />
+            </div>
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                className="brand-accent-checkbox"
+                checked={editLoc.is_headquarters}
+                onChange={(e) => setEditLoc({ ...editLoc, is_headquarters: e.target.checked })}
+              />
+              <span>Mark as headquarters</span>
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setEditLoc(null)}>Cancel</Button>
+              <Button type="submit" disabled={savingEdit}>{savingEdit ? 'Saving...' : 'Save changes'}</Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+
+      {/* Edit Designation Dialog */}
+      <Dialog open={Boolean(editDesig)} onClose={() => setEditDesig(null)} size="sm" title="Edit designation">
+        {editDesig && (
+          <form onSubmit={handleSaveEditDesig} className="space-y-4">
+            <div>
+              <Label htmlFor="edit-desig-title">Designation title</Label>
+              <Input id="edit-desig-title" required value={editDesig.title} onChange={(e) => setEditDesig({ ...editDesig, title: e.target.value })} />
+            </div>
+            <div>
+              <Label htmlFor="edit-desig-dept">Department</Label>
+              <Select id="edit-desig-dept" value={editDesig.department_id} onChange={(e) => setEditDesig({ ...editDesig, department_id: e.target.value })}>
+                <option value="">Unassigned</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </Select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setEditDesig(null)}>Cancel</Button>
+              <Button type="submit" disabled={savingEdit}>{savingEdit ? 'Saving...' : 'Save changes'}</Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+
+      {/* Edit Shift Dialog */}
+      <Dialog open={Boolean(editShift)} onClose={() => setEditShift(null)} size="sm" title="Edit shift">
+        {editShift && (
+          <form onSubmit={handleSaveEditShift} className="space-y-4">
+            <div>
+              <Label htmlFor="edit-shf-name">Shift name</Label>
+              <Input id="edit-shf-name" required value={editShift.name} onChange={(e) => setEditShift({ ...editShift, name: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label htmlFor="edit-shf-start">Start time</Label>
+                <Input id="edit-shf-start" type="time" required value={editShift.start_time} onChange={(e) => setEditShift({ ...editShift, start_time: e.target.value })} />
+              </div>
+              <div>
+                <Label htmlFor="edit-shf-end">End time</Label>
+                <Input id="edit-shf-end" type="time" required value={editShift.end_time} onChange={(e) => setEditShift({ ...editShift, end_time: e.target.value })} />
+              </div>
+            </div>
+            <div>
+              <Label htmlFor="edit-shf-grace">Grace minutes</Label>
+              <Input id="edit-shf-grace" type="number" min={0} max={180} value={editShift.grace_minutes} onChange={(e) => setEditShift({ ...editShift, grace_minutes: e.target.value })} />
+            </div>
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                className="brand-accent-checkbox"
+                checked={editShift.is_default}
+                onChange={(e) => setEditShift({ ...editShift, is_default: e.target.checked })}
+              />
+              <span>Default company shift</span>
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setEditShift(null)}>Cancel</Button>
+              <Button type="submit" disabled={savingEdit}>{savingEdit ? 'Saving...' : 'Save changes'}</Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+
+      {/* Edit Holiday Dialog */}
+      <Dialog open={Boolean(editHol)} onClose={() => setEditHol(null)} size="sm" title="Edit holiday">
+        {editHol && (
+          <form onSubmit={handleSaveEditHol} className="space-y-4">
+            <div>
+              <Label htmlFor="edit-hol-name">Holiday name</Label>
+              <Input id="edit-hol-name" required value={editHol.name} onChange={(e) => setEditHol({ ...editHol, name: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label htmlFor="edit-hol-date">Date</Label>
+                <Input id="edit-hol-date" type="date" required value={editHol.holiday_date} onChange={(e) => setEditHol({ ...editHol, holiday_date: e.target.value })} />
+              </div>
+              <div>
+                <Label htmlFor="edit-hol-type">Type</Label>
+                <Select id="edit-hol-type" value={editHol.holiday_type} onChange={(e) => setEditHol({ ...editHol, holiday_type: e.target.value as 'public' | 'optional' | 'company' })}>
+                  <option value="public">Public</option>
+                  <option value="optional">Optional</option>
+                  <option value="company">Company</option>
+                </Select>
+              </div>
+            </div>
+            <div>
+              <Label htmlFor="edit-hol-desc">Description (optional)</Label>
+              <Textarea id="edit-hol-desc" className="min-h-[68px]" value={editHol.description} onChange={(e) => setEditHol({ ...editHol, description: e.target.value })} />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setEditHol(null)}>Cancel</Button>
+              <Button type="submit" disabled={savingEdit}>{savingEdit ? 'Saving...' : 'Save changes'}</Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+
       <ConfirmDialog
         open={Boolean(pendingDelete)}
         onClose={() => setPendingDelete(null)}
         onConfirm={() => void confirmDelete()}
         busy={deleting}
-        title={`Remove ${pendingDelete?.label || 'item'}?`}
-        description="This will remove the item from your company setup catalog. Existing records referencing it will keep their history safely."
-        confirmLabel="Remove"
+        title="Delete catalog record?"
+        description="This removes the item from your company setup catalog. Historical attendance, leave, and payroll records are never deleted."
+        recordName={pendingDelete?.label}
+        consequences={deleteDeps.length > 0 ? deleteDeps : undefined}
+        confirmLabel="Delete"
       />
     </div>
   );

@@ -10,6 +10,7 @@ import {
   computeInvitationExpiry,
   deriveInvitationStatus,
   generateInvitationToken,
+  getRequestPublicHost,
   hashInvitationToken,
   isValidInvitationTokenFormat,
   normalizeEmployeeCode,
@@ -130,6 +131,16 @@ export async function issueEmployeeInvitation(params: {
     );
   }
 
+  const rawToken = generateInvitationToken();
+  const inviteUrl = buildAcceptInviteUrl(rawToken, reqHost);
+  if (!inviteUrl) {
+    throw new ApiError(
+      500,
+      'Could not construct a valid invitation link. Verify that APP_URL is configured correctly.',
+      'INVITE_URL_UNAVAILABLE'
+    );
+  }
+
   // Revoke any previous pending or awaiting_verification invite for this employee
   await supabase
     .from('invitations')
@@ -138,7 +149,6 @@ export async function issueEmployeeInvitation(params: {
     .eq('employee_id', employee.id)
     .in('status', ['pending', 'awaiting_verification']);
 
-  const rawToken = generateInvitationToken();
   const tokenHash = hashInvitationToken(rawToken);
   const expiresAt = computeInvitationExpiry();
   const inviteId = createId('inv');
@@ -162,8 +172,6 @@ export async function issueEmployeeInvitation(params: {
   if (insertError) {
     throw mapInvitationDbError(insertError, 'Failed to create invitation link.');
   }
-
-  const inviteUrl = buildAcceptInviteUrl(rawToken, reqHost);
 
   await supabase.from('audit_logs').insert({
     id: createId('aud'),
@@ -819,7 +827,7 @@ router.post(
       actorId: actor!.id,
       actorRole: actor!.role,
       employee: targetEmployee,
-      reqHost: req.headers.host || null,
+      reqHost: getRequestPublicHost(req.headers),
     });
 
     res.status(201).json(issued);

@@ -5,12 +5,19 @@ import { createId } from '../lib/ids.ts';
 import {
   assertCanInviteRole,
   deriveInvitationStatus,
+  getRequestPublicHost,
   type InvitationStatus,
 } from '../lib/invitations.ts';
 import { issueEmployeeInvitation } from './invitations.ts';
 import {
+  assertCanArchiveOrDeleteEmployee,
+  assertCanChangeEmployeeRole,
+  type RecordRole,
+} from '../lib/recordGuards.ts';
+import {
   assertNoForbiddenSelfUpdateFields,
   assertNoForbiddenTenantOverride,
+  normalizeStoredRole,
   requireRole,
   requireSupabaseUser,
   requireWorkspaceMember,
@@ -236,6 +243,273 @@ router.get(
   })
 );
 
+async function countActiveOwners(supabase: SupabaseClient, companyId: string): Promise<number> {
+  const { data } = await supabase
+    .from('employees')
+    .select('id, role')
+    .eq('company_id', companyId)
+    .eq('employment_status', 'active');
+
+  return (data || []).filter((row) => normalizeStoredRole(row.role) === 'company_owner').length;
+}
+
+async function performSafeEmployeeArchive(params: {
+  supabase: SupabaseClient;
+  companyId: string;
+  actorId: string;
+  actorRole: RecordRole;
+  targetId: string;
+  reason?: string;
+  action: 'archive' | 'delete';
+}) {
+  const { supabase, companyId, actorId, actorRole, targetId, reason = '', action } = params;
+
+  const { data: existing, error: fetchErr } = await supabase
+    .from('employees')
+    .select('id, role, full_name, employee_code, employment_status')
+    .eq('company_id', companyId)
+    .eq('id', targetId)
+    .maybeSingle();
+
+  if (fetchErr || !existing) {
+    throw new ApiError(404, 'Employee not found.', 'NOT_FOUND');
+  }
+
+  const targetRole = normalizeStoredRole(existing.role) as RecordRole;
+  const activeOwnerCount =
+    targetRole === 'company_owner' ? await countActiveOwners(supabase, companyId) : 99;
+
+  const guard = assertCanArchiveOrDeleteEmployee({
+    actorRole,
+    actorId,
+    targetRole,
+    targetId,
+    targetStatus: existing.employment_status,
+    activeOwnerCount,
+    action,
+  });
+
+  if (!guard.allowed) {
+    throw new ApiError(guard.status, guard.error || 'Action not permitted.', guard.code || 'FORBIDDEN');
+  }
+
+  // Attempt archiving with optional 0013 metadata columns; fall back cleanly to employment_status = 'inactive'
+  const archivePayload = {
+    employment_status: 'inactive',
+    archived_at: new Date().toISOString(),
+    archived_by: actorId,
+    archive_reason: reason.trim() || null,
+  };
+
+  let updatedResult = await supabase
+    .from('employees')
+    .update(archivePayload)
+    .eq('company_id', companyId)
+    .eq('id', targetId)
+    .select('*')
+    .single();
+
+  if (updatedResult.error) {
+    const msg = (updatedResult.error.message || '').toLowerCase();
+    const isMissingColumn =
+      updatedResult.error.code === '42703' ||
+      updatedResult.error.code === 'PGRST204' ||
+      msg.includes('archived_at') ||
+      msg.includes('archived_by') ||
+      msg.includes('archive_reason');
+    if (isMissingColumn) {
+      updatedResult = await supabase
+        .from('employees')
+        .update({ employment_status: 'inactive' })
+        .eq('company_id', companyId)
+        .eq('id', targetId)
+        .select('*')
+        .single();
+    }
+  }
+
+  if (updatedResult.error) {
+    throw mapDatabaseError(updatedResult.error, 'Failed to archive employee account.');
+  }
+
+  // Revoke any open invitations so archived employees cannot register using an old link
+  await supabase
+    .from('invitations')
+    .update({ status: 'revoked' })
+    .eq('company_id', companyId)
+    .eq('employee_id', targetId)
+    .in('status', ['pending', 'awaiting_verification']);
+
+  await supabase.from('audit_logs').insert({
+    id: createId('aud'),
+    company_id: companyId,
+    actor_employee_id: actorId,
+    action: action === 'delete' ? 'employee.soft_deleted' : 'employee.archived',
+    entity_type: 'employee',
+    entity_id: targetId,
+    summary: `Archived employee ${existing.full_name} (${existing.employee_code})${reason.trim() ? ` — Reason: ${reason.trim()}` : ''}. Attendance, leave, and payroll history preserved.`,
+  });
+
+  return updatedResult.data;
+}
+
+router.get(
+  '/employees/:id/details',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee: viewer } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
+    const companyId = company!.id;
+    const targetId = req.params.id;
+    const isHrOrOwner = viewer!.role === 'company_owner' || viewer!.role === 'hr_admin';
+    const isSelf = viewer!.id === targetId;
+    const canViewPrivate = isHrOrOwner || isSelf;
+
+    const { data, error } = await supabase
+      .from('employees')
+      .select(`
+        *,
+        department:departments(name),
+        designation:designations(title),
+        location:locations(name),
+        shift:shifts(name, start_time, end_time)
+      `)
+      .eq('company_id', companyId)
+      .eq('id', targetId)
+      .maybeSingle();
+
+    if (error) throw mapDatabaseError(error, 'Failed to load employee details.');
+    if (!data) throw new ApiError(404, 'Employee not found.', 'NOT_FOUND');
+
+    let managerName: string | null = null;
+    if (data.manager_id) {
+      const { data: mgr } = await supabase
+        .from('employees')
+        .select('full_name')
+        .eq('company_id', companyId)
+        .eq('id', data.manager_id)
+        .maybeSingle();
+      managerName = mgr?.full_name || null;
+    }
+
+    const employeeRecord = sanitizeEmployeeForViewer(
+      {
+        ...data,
+        department_name: (data as { department?: { name?: string } | null }).department?.name || null,
+        designation_title: (data as { designation?: { title?: string } | null }).designation?.title || null,
+        location_name: (data as { location?: { name?: string } | null }).location?.name || null,
+        shift_name: (data as { shift?: { name?: string } | null }).shift?.name || null,
+        manager_name: managerName,
+      },
+      viewer!.role,
+      viewer!.id
+    );
+
+    if (!canViewPrivate) {
+      res.json({
+        employee: employeeRecord,
+        restricted: true,
+        attendance: [],
+        leave_requests: [],
+        leave_balances: [],
+        salary_records: [],
+        invitation: null,
+      });
+      return;
+    }
+
+    const currentYear = new Date().getFullYear();
+    const [attRes, leavesRes, balancesRes, salariesRes, inviteRes] = await Promise.all([
+      supabase
+        .from('attendance_records')
+        .select('*')
+        .eq('company_id', companyId)
+        .eq('employee_id', targetId)
+        .order('attendance_date', { ascending: false })
+        .limit(30),
+      supabase
+        .from('leave_requests')
+        .select(`
+          *,
+          leave_type:leave_types(name, code),
+          reviewer:employees!leave_requests_reviewed_by_fkey(full_name)
+        `)
+        .eq('company_id', companyId)
+        .eq('employee_id', targetId)
+        .order('created_at', { ascending: false })
+        .limit(20),
+      supabase
+        .from('leave_balances')
+        .select('*, leave_type:leave_types(name, code)')
+        .eq('company_id', companyId)
+        .eq('employee_id', targetId)
+        .eq('year', currentYear),
+      supabase
+        .from('salary_records')
+        .select('id, pay_month, pay_year, basic_salary, hra, other_allowances, deductions, gross_salary, net_salary, payment_status, payment_date')
+        .eq('company_id', companyId)
+        .eq('employee_id', targetId)
+        .order('pay_year', { ascending: false })
+        .order('pay_month', { ascending: false })
+        .limit(12),
+      isHrOrOwner
+        ? supabase
+            .from('invitations')
+            .select('id, status, expires_at, created_at')
+            .eq('company_id', companyId)
+            .eq('employee_id', targetId)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
+
+    const leaveRequests = (leavesRes.data || []).map((row) => ({
+      ...row,
+      leave_type_name: (row as { leave_type?: { name?: string } | null }).leave_type?.name || '',
+      leave_type_code: (row as { leave_type?: { code?: string } | null }).leave_type?.code || '',
+      reviewer_name: (row as { reviewer?: { full_name?: string } | null }).reviewer?.full_name || null,
+    }));
+
+    const leaveBalances = (balancesRes.data || []).map((row) => ({
+      ...row,
+      leave_type_name: (row as { leave_type?: { name?: string } | null }).leave_type?.name || '',
+      leave_type_code: (row as { leave_type?: { code?: string } | null }).leave_type?.code || '',
+    }));
+
+    const salaryRecords = (salariesRes.data || []).map((row) => ({
+      ...row,
+      basic_salary: Number(row.basic_salary),
+      hra: Number(row.hra),
+      other_allowances: Number(row.other_allowances),
+      deductions: Number(row.deductions),
+      gross_salary: Number(row.gross_salary),
+      net_salary: Number(row.net_salary),
+    }));
+
+    const latestInvite = inviteRes?.data
+      ? {
+          id: inviteRes.data.id,
+          status: data.auth_user_id ? 'accepted' : deriveInvitationStatus(inviteRes.data),
+          expires_at: inviteRes.data.expires_at,
+        }
+      : isHrOrOwner && data.auth_user_id
+        ? { id: null, status: 'accepted' as InvitationStatus, expires_at: null }
+        : null;
+
+    res.json({
+      employee: employeeRecord,
+      restricted: false,
+      attendance: attRes.data || [],
+      leave_requests: leaveRequests,
+      leave_balances: leaveBalances,
+      salary_records: salaryRecords,
+      invitation: latestInvite,
+    });
+  })
+);
+
 router.post(
   '/employees',
   requireSupabaseUser,
@@ -375,7 +649,7 @@ router.post(
           actorId: actor!.id,
           actorRole: actor!.role,
           employee: data,
-          reqHost: req.headers.host || null,
+          reqHost: getRequestPublicHost(req.headers),
         });
         inviteUrl = issued.invite_url;
         invitationRecord = issued.invitation;
@@ -445,19 +719,45 @@ router.patch(
           ? { ...(req.body as Record<string, unknown>), role: undefined }
           : req.body;
       const parsed = hrUpdateEmployeeSchema.parse(bodyForParse);
-      if (parsed.role && parsed.role !== existing.role && actor!.role !== 'company_owner') {
-        throw new ApiError(403, 'Only Company Owner can change user roles.', 'FORBIDDEN');
+      const targetRole = normalizeStoredRole(existing.role) as RecordRole;
+      if (parsed.role && parsed.role !== targetRole) {
+        const activeOwnerCount =
+          targetRole === 'company_owner' ? await countActiveOwners(supabase, company!.id) : 99;
+        const roleGuard = assertCanChangeEmployeeRole({
+          actorRole: actor!.role,
+          actorId: actor!.id,
+          targetRole,
+          targetId,
+          nextRole: parsed.role,
+          activeOwnerCount,
+        });
+        if (!roleGuard.allowed) {
+          throw new ApiError(roleGuard.status, roleGuard.error || 'Role change forbidden.', roleGuard.code || 'FORBIDDEN');
+        }
       }
-      if (targetId === actor!.id && parsed.role && parsed.role !== existing.role) {
-        throw new ApiError(403, 'You cannot change your own role.', 'SELF_ROLE_CHANGE');
+      if (parsed.employment_status === 'inactive') {
+        const activeOwnerCount =
+          targetRole === 'company_owner' ? await countActiveOwners(supabase, company!.id) : 99;
+        const deactivateGuard = assertCanArchiveOrDeleteEmployee({
+          actorRole: actor!.role,
+          actorId: actor!.id,
+          targetRole,
+          targetId,
+          activeOwnerCount,
+          action: 'deactivate',
+        });
+        if (!deactivateGuard.allowed) {
+          throw new ApiError(
+            deactivateGuard.status,
+            deactivateGuard.error || 'Cannot deactivate this account.',
+            deactivateGuard.code || 'FORBIDDEN'
+          );
+        }
       }
-      if (
-        (existing.role === 'company_owner' || existing.role === 'owner') &&
-        actor!.role !== 'company_owner'
-      ) {
+      if (targetRole === 'company_owner' && actor!.role !== 'company_owner') {
         throw new ApiError(403, 'Only Company Owner can modify the Owner profile.', 'FORBIDDEN');
       }
-      if (existing.role === 'hr_admin' && targetId !== actor!.id && actor!.role !== 'company_owner') {
+      if (targetRole === 'hr_admin' && targetId !== actor!.id && actor!.role !== 'company_owner') {
         throw new ApiError(403, 'Only Company Owner can modify another HR/Admin profile.', 'FORBIDDEN');
       }
       await Promise.all([
@@ -522,14 +822,31 @@ router.patch(
 
     const { data: existing } = await supabase
       .from('employees')
-      .select('role, full_name')
+      .select('role, full_name, employment_status')
       .eq('company_id', company!.id)
       .eq('id', targetId)
-      .single();
+      .maybeSingle();
 
     if (!existing) throw new ApiError(404, 'Employee not found.', 'NOT_FOUND');
-    if (
-      (existing.role === 'company_owner' || existing.role === 'owner' || existing.role === 'hr_admin') &&
+
+    const targetRole = normalizeStoredRole(existing.role) as RecordRole;
+    if (employment_status === 'inactive') {
+      const activeOwnerCount =
+        targetRole === 'company_owner' ? await countActiveOwners(supabase, company!.id) : 99;
+      const guard = assertCanArchiveOrDeleteEmployee({
+        actorRole: actor!.role,
+        actorId: actor!.id,
+        targetRole,
+        targetId,
+        targetStatus: existing.employment_status,
+        activeOwnerCount,
+        action: 'deactivate',
+      });
+      if (!guard.allowed) {
+        throw new ApiError(guard.status, guard.error || 'Action not permitted.', guard.code || 'FORBIDDEN');
+      }
+    } else if (
+      (targetRole === 'company_owner' || targetRole === 'hr_admin') &&
       actor!.role !== 'company_owner'
     ) {
       throw new ApiError(403, 'Only Company Owner can change Owner or HR/Admin status.', 'FORBIDDEN');
@@ -556,6 +873,69 @@ router.patch(
     });
 
     res.json({ employee: data });
+  })
+);
+
+// Soft-delete / archive employee account (preserves attendance, leave, payroll, and audit history)
+router.post(
+  '/employees/:id/archive',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('company_owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee: actor } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
+    const body = z
+      .object({ reason: z.string().trim().max(300).optional().default('') })
+      .parse(req.body || {});
+
+    const employee = await performSafeEmployeeArchive({
+      supabase,
+      companyId: company!.id,
+      actorId: actor!.id,
+      actorRole: actor!.role,
+      targetId: req.params.id,
+      reason: body.reason,
+      action: 'archive',
+    });
+
+    res.json({
+      employee,
+      archived: true,
+      message: 'Employee archived safely. All attendance, leave, payroll, and audit records were preserved.',
+    });
+  })
+);
+
+// DELETE maps to safe soft-delete/archive to guarantee HR historical records are never silently wiped
+router.delete(
+  '/employees/:id',
+  requireSupabaseUser,
+  requireWorkspaceMember,
+  requireRole('company_owner', 'hr_admin'),
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee: actor } = req.auth!;
+    assertNoForbiddenTenantOverride(req, company!.id);
+    const reason =
+      typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : '';
+
+    const employee = await performSafeEmployeeArchive({
+      supabase,
+      companyId: company!.id,
+      actorId: actor!.id,
+      actorRole: actor!.role,
+      targetId: req.params.id,
+      reason,
+      action: 'delete',
+    });
+
+    res.json({
+      ok: true,
+      archived: true,
+      employee,
+      message:
+        'Employee account was archived (soft-deleted) to preserve attendance, leave, payroll, and audit history.',
+    });
   })
 );
 

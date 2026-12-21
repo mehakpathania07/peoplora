@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { ApiError, asyncHandler, mapDatabaseError } from '../lib/errors.ts';
 import { createId } from '../lib/ids.ts';
+import { assertCanDeleteJobOpening } from '../lib/recordGuards.ts';
 import {
   assertNoForbiddenTenantOverride,
   requireRole,
@@ -126,6 +127,15 @@ router.post(
       .single();
 
     if (error) throw mapDatabaseError(error, 'Failed to create job opening.');
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'job_opening.created',
+      entity_type: 'job_opening',
+      entity_id: data.id,
+      summary: `Created job opening "${data.title}"`,
+    });
     res.status(201).json({ job: data });
   })
 );
@@ -133,7 +143,7 @@ router.post(
 router.patch(
   '/recruitment/jobs/:id',
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
+    const { supabase, company, employee } = req.auth!;
     const input = jobSchema.partial().parse(req.body);
     await Promise.all([
       verifyCompanyRef(supabase, 'departments', input.department_id, company!.id, 'department'),
@@ -145,10 +155,66 @@ router.patch(
       .eq('company_id', company!.id)
       .eq('id', req.params.id)
       .select('*')
-      .single();
+      .maybeSingle();
 
     if (error) throw mapDatabaseError(error, 'Failed to update job opening.');
+    if (!data) throw new ApiError(404, 'Job opening not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'job_opening.updated',
+      entity_type: 'job_opening',
+      entity_id: data.id,
+      summary: `Updated job opening "${data.title}" (status: ${data.status})`,
+    });
     res.json({ job: data });
+  })
+);
+
+router.delete(
+  '/recruitment/jobs/:id',
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee } = req.auth!;
+    const { data: job } = await supabase
+      .from('job_openings')
+      .select('id, title')
+      .eq('company_id', company!.id)
+      .eq('id', req.params.id)
+      .maybeSingle();
+
+    if (!job) throw new ApiError(404, 'Job opening not found.', 'NOT_FOUND');
+
+    const { count: candidateCount } = await supabase
+      .from('candidates')
+      .select('id', { count: 'exact', head: true })
+      .eq('company_id', company!.id)
+      .eq('job_opening_id', job.id);
+
+    const guard = assertCanDeleteJobOpening(candidateCount || 0);
+    if (!guard.allowed) {
+      throw new ApiError(guard.status, guard.error || 'Cannot delete job opening.', guard.code || 'CONFLICT');
+    }
+
+    const { error } = await supabase
+      .from('job_openings')
+      .delete()
+      .eq('company_id', company!.id)
+      .eq('id', job.id);
+
+    if (error) throw mapDatabaseError(error, 'Failed to delete job opening.');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'job_opening.deleted',
+      entity_type: 'job_opening',
+      entity_id: job.id,
+      summary: `Deleted job opening "${job.title}" (no linked candidates)`,
+    });
+    res.json({ ok: true });
   })
 );
 
@@ -183,7 +249,7 @@ router.get(
 router.post(
   '/recruitment/candidates',
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
+    const { supabase, company, employee } = req.auth!;
     const input = candidateSchema.parse(req.body);
     await verifyCompanyRef(supabase, 'job_openings', input.job_opening_id, company!.id, 'job opening');
     const { data, error } = await supabase
@@ -199,6 +265,15 @@ router.post(
       .single();
 
     if (error) throw mapDatabaseError(error, 'Failed to add candidate.');
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'candidate.created',
+      entity_type: 'candidate',
+      entity_id: data.id,
+      summary: `Added candidate "${data.full_name}"`,
+    });
     res.status(201).json({ candidate: data });
   })
 );
@@ -206,7 +281,7 @@ router.post(
 router.patch(
   '/recruitment/candidates/:id',
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
+    const { supabase, company, employee } = req.auth!;
     const input = candidateSchema.partial().parse(req.body);
     await verifyCompanyRef(supabase, 'job_openings', input.job_opening_id, company!.id, 'job opening');
 
@@ -221,9 +296,20 @@ router.patch(
       .eq('company_id', company!.id)
       .eq('id', req.params.id)
       .select('*')
-      .single();
+      .maybeSingle();
 
     if (error) throw mapDatabaseError(error, 'Failed to update candidate details.');
+    if (!data) throw new ApiError(404, 'Candidate not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'candidate.updated',
+      entity_type: 'candidate',
+      entity_id: data.id,
+      summary: `Updated candidate "${data.full_name}"`,
+    });
     res.json({ candidate: data });
   })
 );
@@ -231,7 +317,7 @@ router.patch(
 router.patch(
   '/recruitment/candidates/:id/status',
   asyncHandler(async (req, res) => {
-    const { supabase, company } = req.auth!;
+    const { supabase, company, employee } = req.auth!;
     const body = z
       .object({
         status: z.enum(['applied', 'screening', 'interview', 'offered', 'hired', 'rejected']),
@@ -245,10 +331,49 @@ router.patch(
       .eq('company_id', company!.id)
       .eq('id', req.params.id)
       .select('*')
-      .single();
+      .maybeSingle();
 
     if (error) throw mapDatabaseError(error, 'Failed to update candidate status.');
+    if (!data) throw new ApiError(404, 'Candidate not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'candidate.status_updated',
+      entity_type: 'candidate',
+      entity_id: data.id,
+      summary: `Moved candidate "${data.full_name}" to stage "${body.status}"`,
+    });
     res.json({ candidate: data });
+  })
+);
+
+router.delete(
+  '/recruitment/candidates/:id',
+  asyncHandler(async (req, res) => {
+    const { supabase, company, employee } = req.auth!;
+    const { data: deleted, error } = await supabase
+      .from('candidates')
+      .delete()
+      .eq('company_id', company!.id)
+      .eq('id', req.params.id)
+      .select('id, full_name')
+      .maybeSingle();
+
+    if (error) throw mapDatabaseError(error, 'Failed to delete candidate.');
+    if (!deleted) throw new ApiError(404, 'Candidate not found.', 'NOT_FOUND');
+
+    await supabase.from('audit_logs').insert({
+      id: createId('aud'),
+      company_id: company!.id,
+      actor_employee_id: employee!.id,
+      action: 'candidate.deleted',
+      entity_type: 'candidate',
+      entity_id: deleted.id,
+      summary: `Deleted candidate "${deleted.full_name}"`,
+    });
+    res.json({ ok: true });
   })
 );
 

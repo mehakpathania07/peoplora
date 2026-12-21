@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { ApiError } from './errors.ts';
-import { buildServerAuthRedirectUrl, getServerEnv } from './env.ts';
+import { buildServerAuthRedirectUrl, getCanonicalAppUrl, getServerEnv, type ServerEnv } from './env.ts';
 
 export type InvitableRole = 'hr_admin' | 'employee';
 export type InvitationStatus =
@@ -111,18 +111,71 @@ export function maskEmail(email: string): string {
   return `${local[0]}${'*'.repeat(Math.min(local.length - 2, 4))}${local[local.length - 1]}@${domain}`;
 }
 
-export function buildAcceptInviteUrl(rawToken: string, reqHost?: string | null): string | null {
-  const query = `/accept-invite?token=${encodeURIComponent(rawToken)}`;
-  const configured = buildServerAuthRedirectUrl(query);
-  if (configured) return configured;
-
-  if (typeof reqHost === 'string') {
-    const cleanHost = reqHost.split(',')[0].trim();
-    if (cleanHost && SAFE_HOST_RE.test(cleanHost)) {
-      const protocol =
-        cleanHost.startsWith('localhost') || cleanHost.startsWith('127.0.0.1') ? 'http' : 'https';
-      return `${protocol}://${cleanHost}${query}`;
+export function getRequestPublicHost(headers: {
+  'x-forwarded-host'?: string | string[] | undefined;
+  host?: string | string[] | undefined;
+}): string | null {
+  const candidates = [headers['x-forwarded-host'], headers.host];
+  for (const raw of candidates) {
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof value !== 'string') continue;
+    const candidate = value.split(',')[0].trim();
+    if (candidate && SAFE_HOST_RE.test(candidate)) {
+      return candidate;
     }
   }
   return null;
 }
+
+function isLocalHostHeader(host: string): boolean {
+  const lower = host.toLowerCase();
+  return (
+    lower === 'localhost' ||
+    lower.startsWith('localhost:') ||
+    lower === '127.0.0.1' ||
+    lower.startsWith('127.0.0.1:') ||
+    lower === '[::1]' ||
+    lower.startsWith('[::1]:')
+  );
+}
+
+export function buildAcceptInviteUrl(
+  rawToken: string,
+  reqHost?: string | null,
+  env: ServerEnv = getServerEnv()
+): string | null {
+  if (!isValidInvitationTokenFormat(rawToken)) {
+    return null;
+  }
+
+  const query = `/accept-invite?token=${encodeURIComponent(rawToken)}`;
+
+  const cleanHost =
+    typeof reqHost === 'string' ? reqHost.split(',')[0].trim() : '';
+  const validReqHost = cleanHost && SAFE_HOST_RE.test(cleanHost) ? cleanHost : '';
+  const reqHostIsLocal = validReqHost ? isLocalHostHeader(validReqHost) : false;
+
+  const canonical = getCanonicalAppUrl(env);
+  if (canonical) {
+    let canonicalIsLocal = false;
+    try {
+      canonicalIsLocal = isLocalHostHeader(new URL(canonical).host);
+    } catch {
+      canonicalIsLocal = false;
+    }
+    // Prefer a valid non-local request host only when canonical APP_URL points to localhost
+    if (canonicalIsLocal && validReqHost && !reqHostIsLocal) {
+      return `https://${validReqHost}${query}`;
+    }
+    return `${canonical}${query}`;
+  }
+
+  if (validReqHost) {
+    const protocol = reqHostIsLocal ? 'http' : 'https';
+    return `${protocol}://${validReqHost}${query}`;
+  }
+
+  const fallback = buildServerAuthRedirectUrl(query, env);
+  return fallback ?? null;
+}
+

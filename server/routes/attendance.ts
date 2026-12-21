@@ -167,6 +167,8 @@ router.get(
 
     if (!isHrOrOwner || scope !== 'company') {
       query = query.eq('employee_id', employee!.id);
+    } else if (requestedEmployeeId) {
+      query = query.eq('employee_id', requestedEmployeeId);
     }
 
     if (dateFilter) {
